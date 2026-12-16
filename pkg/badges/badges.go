@@ -82,6 +82,9 @@ func (bs *badgeService) CreateBadge(desc BadgeDesc) (string, error) {
 
 	width := titleW + textW + 4*bs.config.XSpacing
 
+	if desc.Color == "" {
+		desc.Color = bs.config.DefaultColor
+	}
 	if c, ok := bs.config.ColorList[desc.Color]; ok {
 		desc.Color = c
 	}

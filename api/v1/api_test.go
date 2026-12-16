@@ -105,9 +105,9 @@ func TestStaticBadge(t *testing.T) {
 
 func TestStaticBadgeInvalidTemplate(t *testing.T) {
 	srv := newTestServer(t, nil, true)
-	status, _, _ := get(t, srv.URL+"/api/v1/badge/static?"+url.Values{"message": {"{{ unclosed"}}.Encode())
-	if status != http.StatusBadRequest {
-		t.Fatalf("got status %d, want 400", status)
+	status, _, body := get(t, srv.URL+"/api/v1/badge/static?"+url.Values{"message": {"{{ unclosed"}}.Encode())
+	if status != http.StatusBadRequest || !strings.Contains(body, "Line 1 Col 4") {
+		t.Fatalf("got status %d, want 400 with the error's position in the user's template: %s", status, body)
 	}
 }
 
@@ -224,5 +224,44 @@ func TestPredefinedBadges(t *testing.T) {
 
 	if status, _, _ := get(t, srv.URL+"/api/v1/badge/predefined/nonexistent"); status != http.StatusNotFound {
 		t.Fatalf("got %d, want 404", status)
+	}
+}
+
+func TestBadgeDefaultColor(t *testing.T) {
+	srv := newTestServer(t, nil, true)
+	status, _, body := get(t, srv.URL+"/api/v1/badge/static?message=x")
+	if status != http.StatusOK || !strings.Contains(body, "#4c1") {
+		t.Fatalf("got %d, want the default color #4c1: %s", status, body)
+	}
+}
+
+func TestDynamicBadgeEscapesOnce(t *testing.T) {
+	target := newJSONTarget(t, `{"v":"R&D <team>"}`)
+	srv := newTestServer(t, nil, true)
+	qry := url.Values{"target": {target.URL}, "message": {"{{ r.v }}"}}
+	status, _, body := get(t, srv.URL+"/api/v1/badge/dynamic?"+qry.Encode())
+	if status != http.StatusOK || !strings.Contains(body, "R&amp;D &lt;team&gt;") {
+		t.Fatalf("got %d, want the value escaped once: %s", status, body)
+	}
+}
+
+func TestPredefinedTargetNotEscaped(t *testing.T) {
+	var gotQuery atomic.Value
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery.Store(r.URL.RawQuery)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(target.Close)
+	predefined := &badgeconfig.Config{PredefinedBadges: map[string]badgeconfig.BadgeDefinition{
+		"q": {Target: target.URL + "/?a={{ a }}&b=1", Parameters: map[string]string{"a": "A"}},
+	}}
+	srv := newTestServer(t, predefined, true)
+	// An apostrophe is HTML-escaped (&#39;) by pongo2's autoescaping.
+	if status, _, body := get(t, srv.URL+"/api/v1/badge/predefined/q?"+url.Values{"a": {"it's"}}.Encode()); status != http.StatusOK {
+		t.Fatalf("got %d: %s", status, body)
+	}
+	got, _ := gotQuery.Load().(string)
+	if qry, err := url.ParseQuery(got); err != nil || qry.Get("a") != "it's" || qry.Get("b") != "1" {
+		t.Fatalf("target got query %q, want a=it's and b=1", got)
 	}
 }

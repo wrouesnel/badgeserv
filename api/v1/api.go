@@ -219,7 +219,7 @@ func (a *apiImpl) GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedN
 		})
 	}
 
-	targetTemplate, err := pongo2.FromBytes([]byte(badgeDef.Target))
+	targetTemplate, err := ParseTextTemplate(badgeDef.Target)
 	if err != nil {
 		return ctx.JSON(http.StatusInternalServerError, &ClientError{
 			Description: "Predefined badge target template failed to parse",
@@ -275,10 +275,22 @@ func (a *apiImpl) GetBadgeStatic(ctx echo.Context, params GetBadgeStaticParams) 
 	return a.getBadge(ctx, params, nil)
 }
 
+// ParseTextTemplate parses a user-supplied pongo2 template which renders plain
+// text: badge text, colors and target URLs. Autoescaping is off, since the
+// result is escaped where it is used (the badge SVG escapes its text once).
+func ParseTextTemplate(templateString string) (*pongo2.Template, error) {
+	// Parse the template alone first, so errors are reported as the user wrote it.
+	if _, err := pongo2.FromString(templateString); err != nil {
+		return nil, err //nolint:wrapcheck
+	}
+	tmpl, err := pongo2.FromString("{% autoescape off %}" + templateString + "{% endautoescape %}")
+	return tmpl, errors.Wrap(err, "ParseTextTemplate")
+}
+
 // renderTemplate parses and executes one of a badge's templates. A failure is
 // returned as the ClientError to respond with.
 func renderTemplate(paramName string, templateString string, templateCtx pongo2.Context) (string, *ClientError) {
-	tmpl, err := pongo2.FromString(templateString)
+	tmpl, err := ParseTextTemplate(templateString)
 	if err != nil {
 		return "", &ClientError{
 			Description: fmt.Sprintf("%s template is invalid", paramName),

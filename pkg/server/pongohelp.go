@@ -70,7 +70,7 @@ func NewPongoHelp() (*PongoHelp, error) {
 
 	examples := make([]PongoHelpExample, 0, len(pongoHelpExamples))
 	for _, example := range pongoHelpExamples {
-		tmpl, err := pongo2.FromString(example.Template)
+		tmpl, err := api.ParseTextTemplate(example.Template)
 		if err != nil {
 			return nil, errors.Wrapf(err, "NewPongoHelp: parsing %q", example.Template)
 		}
