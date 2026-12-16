@@ -166,8 +166,8 @@ github.com/valyala/bytebufferpool v1.0.0/go.mod h1:6bBcMArwyJ5K/AmCkWv1jt77kVWyC
 github.com/valyala/fasttemplate v1.0.1/go.mod h1:UQGH1tvbgY+Nz5t2n7tXsz52dQxojPUpymEIMZ47gx8=
 github.com/valyala/fasttemplate v1.2.2 h1:lxLXG0uE3Qnshl9QyaK6XJxMXlQZELvChBOCmQD0Loo=
 github.com/valyala/fasttemplate v1.2.2/go.mod h1:KHLXt3tVN2HBp8eijSv/kGJopbvo7S+qRAEEKiv+SiQ=
-github.com/wrouesnel/golang-template v0.0.0-20261216133743-cac321fbb67e h1:pirShBxu0A0N8EEucAS1Q/nmpkXRdOb5uZrfROqWr/U=
-github.com/wrouesnel/golang-template v0.0.0-20261216133743-cac321fbb67e/go.mod h1:CCetxyitkCygUPftEyH4GdLLC/7JuYNnptPUqCSEA44=
+github.com/wrouesnel/golang-template v0.1.0 h1:8r6mp9p3zXiWlWA85LIdmFoyzVnucss9pJwfyt0vP34=
+github.com/wrouesnel/golang-template v0.1.0/go.mod h1:F3kbjOv9OncMZZpWNd+XxYvxy3gdRmk2is4+7pAWcow=
 github.com/xyproto/randomstring v1.0.5 h1:YtlWPoRdgMu3NZtP45drfy1GKoojuR7hmRcnhZqKjWU=
 github.com/xyproto/randomstring v1.0.5/go.mod h1:rgmS5DeNXLivK7YprL0pY+lTuhNQW3iGxZ18UQApw/E=
 github.com/zeebo/xxh3 v1.2.1 h1:67W18w/+gLuaatnXntsbCnNXSPlVvsZ3IA1psG2Yea8=
