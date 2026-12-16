@@ -1,11 +1,17 @@
-.idea
-node_modules
-/badgeserv
-/bin
-/.bin
-/.coverage
-/release
+# Build output (see the const block at the top of golang-template's magebuild)
+/bin/
+/release/
+/.coverage/
 /.cover.out
-/test-configs
-/.junit
+/.junit/
 
+# Build tools installed by mage
+/.bin/
+
+# Symlink to the current platform's binary made by `go run mage.go binary`.
+/badgeserv
+
+# Local test configs
+/test-configs
+
+node_modules

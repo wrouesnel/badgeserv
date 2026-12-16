@@ -34,6 +34,9 @@ components:
         description:
           type: string
           description: Description of the parameter
+      required:
+      - name
+      - description
     PredefinedBadgeDesc:
       description: Definition of a predefined badge
       type: object
@@ -47,10 +50,29 @@ components:
         parameters:
           type: array
           items:
-          - type: object
-            properties:
-              schema:
-                $ref: "#/components/schemas/ParameterDesc"
+            $ref: "#/components/schemas/ParameterDesc"
+        examples:
+          type: array
+          items:
+            $ref: "#/components/schemas/PredefinedBadgeExample"
+      required:
+      - name
+      - description
+      - parameters
+      - examples
+    PredefinedBadgeExample:
+      description: An example invocation of a predefined badge
+      type: object
+      properties:
+        description:
+          type: string
+          description: Description of the example
+        url:
+          type: string
+          description: Badge URL of the example, relative to the API root
+      required:
+      - description
+      - url
 
     ClientError:
       description: error object for client errors
@@ -73,7 +95,7 @@ paths:
         "200":
           description: OK
           content:
-            text/vnd.yaml:
+            application/yaml:
               schema:
                 type: string
   /ping:
@@ -97,13 +119,13 @@ paths:
       parameters:
       - in: query
         name: label
-        description: Pongo2 format string to display for fo the badge label
+        description: Pongo2 format string to display for the badge label
         required: false
         schema:
           type: string
       - in: query
         name: message
-        description: Pongo2 format string to display for fo the badge message
+        description: Pongo2 format string to display for the badge message
         required: false
         schema:
           type: string
@@ -118,6 +140,8 @@ paths:
           description: Returns the badge
           content:
             image/svg+xml:
+              schema:
+                type: string
         "400":
           description: Client Error
           content:
@@ -140,14 +164,22 @@ paths:
         schema:
           type: string
       - in: query
+        name: proxy
+        description: |
+          Proxy server URL to make the request to the target through (http, https or socks5 scheme). If not
+          specified, the server's default proxy configuration (from HTTP_PROXY, HTTPS_PROXY and NO_PROXY) is used.
+        required: false
+        schema:
+          type: string
+      - in: query
         name: label
-        description: Pongo2 format string to display for fo the badge label
+        description: Pongo2 format string to display for the badge label
         required: false
         schema:
           type: string
       - in: query
         name: message
-        description: Pongo2 format string to display for fo the badge message
+        description: Pongo2 format string to display for the badge message
         required: false
         schema:
           type: string
@@ -162,6 +194,8 @@ paths:
           description: Returns the badge
           content:
             image/svg+xml:
+              schema:
+                type: string
         "400":
           description: Client Error
           content:
@@ -208,7 +242,9 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ParameterDesc"
+                type: array
+                items:
+                  $ref: "#/components/schemas/PredefinedBadgeDesc"
         "400":
           description: Client Error
           content:
@@ -222,7 +258,7 @@ paths:
       tags:
       - generate
       description: |
-        Generate a static badge based on the supplied parameters
+        Generate a predefined badge based on the supplied parameters
       parameters:
       - in: path
         name: predefined_name
@@ -243,6 +279,8 @@ paths:
           description: Returns the badge
           content:
             image/svg+xml:
+              schema:
+                type: string
         "400":
           description: Client Error
           content:

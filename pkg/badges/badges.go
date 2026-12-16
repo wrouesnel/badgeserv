@@ -19,10 +19,10 @@ type ColorMapping struct {
 
 // BadgeConfig provides configuration for a badge service.
 type BadgeConfig struct {
-	FontSize     float64           `help:"Font size of badges" default:"11"`
-	XSpacing     int               `help:"X Spacing of Badge Elements" default:"8"`
-	DefaultColor string            `help:"Default badge color" default:"4c1"`
-	ColorList    map[string]string `help:"Plaintext badge colors" default:"brightgreen=4c1;green=97CA00;yellow=dfb317;yellowgreen=a4a61d;orange=fe7d37;red=e05d44;blue=007ec6;grey=555;gray=555;lightgrey=9f9f9f;lightgray=9f9f9f"`
+	FontSize     float64           `default:"11"                                                                                                                                                     help:"Font size of badges"`
+	XSpacing     int               `default:"8"                                                                                                                                                      help:"X Spacing of Badge Elements"`
+	DefaultColor string            `default:"4c1"                                                                                                                                                    help:"Default badge color"`
+	ColorList    map[string]string `default:"brightgreen=4c1;green=97CA00;yellow=dfb317;yellowgreen=a4a61d;orange=fe7d37;red=e05d44;blue=007ec6;grey=555;gray=555;lightgrey=9f9f9f;lightgray=9f9f9f" help:"Plaintext badge colors"`
 }
 
 // BadgeDesc is all the data to generate a badge.
@@ -74,7 +74,8 @@ func (bs *badgeService) Colors() []ColorMapping {
 }
 
 // CreateBadge takes the given parameters and generates an SVG for the badge
-//nolint:gomnd
+//
+//nolint:mnd
 func (bs *badgeService) CreateBadge(desc BadgeDesc) (string, error) {
 	titleW, _ := bs.fontCalc.TextWidth(bs.config.FontSize, desc.Title)
 	textW, _ := bs.fontCalc.TextWidth(bs.config.FontSize, desc.Text)

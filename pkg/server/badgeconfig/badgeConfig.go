@@ -2,14 +2,14 @@ package badgeconfig
 
 import (
 	"fmt"
-	"io/ioutil"
+	"os"
 	"path/filepath"
 
-	"github.com/mitchellh/mapstructure"
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 var (
@@ -17,23 +17,23 @@ var (
 )
 
 type BadgeDesc struct {
-	Label   string `mapstructure:"label" help:"Label template"`
-	Message string `mapstructure:"message" help:"Message template"`
-	Color   string `mapstructure:"color" help:"Color template"`
+	Label   string `help:"Label template"   mapstructure:"label"`
+	Message string `help:"Message template" mapstructure:"message"`
+	Color   string `help:"Color template"   mapstructure:"color"`
 }
 
 // BadgeExample defines an example of a predefined badge. It can be used to
 // present common badges on the main UI. Multiple examples can be defined.
 type BadgeExample struct {
-	Description string `mapstructure:"description" help:"description of the badge example"`
+	Description string `help:"description of the badge example" mapstructure:"description"`
 	Parameters  map[string]string
 }
 
 type BadgeDefinition struct {
 	BadgeDesc   `mapstructure:",squash"`
-	Target      string            `mapstructure:"target" help:"target URL to resolve badge data from"`
-	Parameters  map[string]string `mapstructure:"parameters" help:"Accepted parameters for the interface"`
-	Examples    []BadgeExample    `mapstructure:"examples" help:"List of example badges to include"`
+	Target      string            `help:"target URL to resolve badge data from" mapstructure:"target"`
+	Parameters  map[string]string `help:"Accepted parameters for the interface" mapstructure:"parameters"`
+	Examples    []BadgeExample    `help:"List of example badges to include"     mapstructure:"examples"`
 	Description string            `mapstructure:"description"`
 }
 
@@ -42,6 +42,7 @@ type Config struct {
 }
 
 // Decoder returns the decoder for config maps.
+//
 //nolint:exhaustruct
 func Decoder(target interface{}, allowUnused bool) (*mapstructure.Decoder, error) {
 	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
@@ -108,7 +109,7 @@ func LoadDir(dirPath string) (*Config, error) {
 	logger := zap.L()
 
 	matches := lo.FlatMap([]string{"yml", "yaml"}, func(ext string, _ int) []string {
-		extMatches, _ := filepath.Glob(fmt.Sprintf("%s/*.yml", dirPath))
+		extMatches, _ := filepath.Glob(filepath.Join(dirPath, fmt.Sprintf("*.%s", ext)))
 		return extMatches
 	})
 
@@ -117,7 +118,7 @@ func LoadDir(dirPath string) (*Config, error) {
 	errors := []error{}
 	for _, configPath := range matches {
 		logger.Debug("Loading predefined badges from config file", zap.String("config_path", configPath))
-		configBytes, err := ioutil.ReadFile(configPath)
+		configBytes, err := os.ReadFile(configPath)
 		if err != nil {
 			logger.Warn("Could not read config file", zap.String("config_path", configPath), zap.Error(err))
 			errors = append(errors, err)

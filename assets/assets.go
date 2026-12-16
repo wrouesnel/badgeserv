@@ -27,6 +27,6 @@ func UseFilesystem(val bool) {
 }
 
 type Config struct {
-	UseFilesystem  bool `help:"Use assets from the filesystem rather then the embedded binary" default:"false"`
-	DebugTemplates bool `help:"Enable template debugging (disables caching)" default:"false"`
+	UseFilesystem  bool `default:"false" help:"Use assets from the filesystem rather then the embedded binary"`
+	DebugTemplates bool `default:"false" help:"Enable template debugging (disables caching)"`
 }

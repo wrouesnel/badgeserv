@@ -1,7 +1,7 @@
 package assets
 
 import (
-	"io/ioutil"
+	"io"
 
 	"github.com/pkg/errors"
 )
@@ -11,6 +11,6 @@ func ReadFile(name string) ([]byte, error) {
 	if err != nil {
 		return nil, errors.Wrapf(err, "assets.ReadFile Open Error (use-filesystem: %v)", useFileSystem)
 	}
-	content, err := ioutil.ReadAll(f)
+	content, err := io.ReadAll(f)
 	return content, errors.Wrapf(err, "assets.ReadFile ReadAll Error (use-filesystem: %v)", useFileSystem)
 }

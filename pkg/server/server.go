@@ -12,7 +12,7 @@ import (
 	"github.com/brpaz/echozap"
 	"github.com/flosch/pongo2/v6"
 	"github.com/go-resty/resty/v2"
-	"github.com/labstack/echo-contrib/prometheus"
+	"github.com/labstack/echo-contrib/echoprometheus"
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
@@ -29,16 +29,16 @@ import (
 // APIServerConfig configures local hosting parameters of the API server.
 type APIServerConfig struct {
 	Prefix string `help:"Prefix the API is bing served under, if any"`
-	Host   string `help:"Host the API should be served on" default:""`
-	Port   int    `help:"Port to serve on" default:"8080"`
+	Host   string `default:""                                         help:"Host the API should be served on"`
+	Port   int    `default:"8080"                                     help:"Port to serve on"`
 
 	HTTPClient APIHTTPClientConfig `embed:"" prefix:"http"`
 }
 
 // APIHTTPClientConfig configures the outbound HTTP request globals.
 type APIHTTPClientConfig struct {
-	Timeout   time.Duration `help:"Default HTTP request timeout" default:"3s"`
-	UserAgent string        `help:"User Agent string to send with requests" default:""`
+	Timeout   time.Duration `default:"3s" help:"Default HTTP request timeout"`
+	UserAgent string        `default:""   help:"User Agent string to send with requests"`
 }
 
 var (
@@ -196,7 +196,7 @@ func APIConfigure[T api.ServerInterface](serverConfig APIServerConfig, apiInstan
 		// Add the Swagger API as the frontend.
 		uiPrefix := fmt.Sprintf("%s/ui", fullAPIPrefix)
 		uiHandler := EchoSwaggerUIHandler(uiPrefix, api.OpenAPISpec)
-		e.GET(fmt.Sprintf("%s", uiPrefix), uiHandler) //nolint:gosimple
+		e.GET(uiPrefix, uiHandler)
 		e.GET(fmt.Sprintf("%s/*", uiPrefix), uiHandler)
 		logger.Info("Swagger UI configured apiPrefix", zap.String("ui_path", uiPrefix))
 
@@ -220,8 +220,8 @@ func Server(serverConfig APIServerConfig, assetConfig assets.Config, templateGlo
 	e.Renderer = pongorenderer.NewRenderer(webTemplateSet)
 
 	// Setup Prometheus monitoring
-	p := prometheus.NewPrometheus(version.Name, nil)
-	p.Use(e)
+	e.Use(echoprometheus.NewMiddleware(version.Name))
+	e.GET("/metrics", echoprometheus.NewHandler())
 
 	// Setup logging
 	e.Use(echozap.ZapLogger(zap.L()))

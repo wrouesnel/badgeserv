@@ -1,27 +1,29 @@
-# Dockerfile for building the containerized poller_exporter
-# golang:1.18 as of 2022-07-04
-FROM golang@sha256:1bbb02af44e5324a6eabe502b6a928d368977225c0255bc9aca4a734145f86e1 AS build
+# Builds on the host platform and cross-compiles for the target, so multi-arch
+# builds don't run the Go toolchain under emulation.
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 
-COPY ./ /workdir/
-WORKDIR /workdir
+ARG TARGETOS
+ARG TARGETARCH
 
-RUN mkdir -p /config/app /config/badges
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
 
-RUN go run mage.go binary
+COPY . .
+RUN go run mage.go releaseBin "${TARGETOS}-${TARGETARCH}" \
+    && mkdir /out \
+    && cp bin/*_"${TARGETOS}-${TARGETARCH}"/* /out/ \
+    && mkdir -p /config/app /config/badges
 
-FROM scratch
+FROM gcr.io/distroless/static-debian12:nonroot
 
-MAINTAINER Will Rouesnel <wrouesnel@wrouesnel.com>
-EXPOSE 8080
-
-ENV PATH=/bin
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs
-COPY --from=build /workdir/badgeserv /bin/badgeserv
-
-# Ensure the container configuration is usable
+COPY --from=build /out/ /app/
+# Mount an application config file at /config/app/badgeserv.yml and predefined
+# badge definitions (*.yml, *.yaml) under /config/badges.
 COPY --from=build /config /config
 
 ENV BADGESERV_CONFIGFILE=/config/app/badgeserv.yml
 
-ENTRYPOINT ["/bin/badgeserv"]
+EXPOSE 8080
+ENTRYPOINT ["/app/badgeserv"]
 CMD ["--logging.format=json", "api", "--badge-config-dir=/config/badges"]

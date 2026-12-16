@@ -4,13 +4,12 @@ package kongutil
 import (
 	"encoding/json"
 	"io"
-	"io/ioutil"
 	"strings"
 
 	"github.com/alecthomas/kong"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/pkg/errors"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 var (
@@ -53,7 +52,7 @@ func Hybrid(r io.Reader) (kong.Resolver, error) {
 func decodeConfig(r io.Reader) (map[string]interface{}, error) {
 	values := map[string]interface{}{}
 
-	configBytes, err := ioutil.ReadAll(r)
+	configBytes, err := io.ReadAll(r)
 	if err != nil {
 		return nil, errors.Wrap(err, "decodeConfig: failed to read all config bytes")
 	}

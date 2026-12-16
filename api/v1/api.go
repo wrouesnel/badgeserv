@@ -14,15 +14,15 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
-	"github.com/tdewolff/minify"
-	"github.com/tdewolff/minify/svg"
+	"github.com/tdewolff/minify/v2"
+	"github.com/tdewolff/minify/v2/svg"
 	"github.com/wrouesnel/badgeserv/pkg/badges"
 	"github.com/wrouesnel/badgeserv/pkg/server/badgeconfig"
 	"github.com/wrouesnel/badgeserv/version"
 	"go.withmatt.com/httpheaders"
 )
 
-//go:generate bash -c "oapi-codegen -package api openapi.yaml > api.gen.go"
+//go:generate oapi-codegen -generate types,server,spec -package api -o api.gen.go openapi.yaml
 
 var (
 	ErrPredefinedBadgeNotFound = errors.New("Predefined badge name not found")

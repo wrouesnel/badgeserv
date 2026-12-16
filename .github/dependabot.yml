@@ -1,4 +1,4 @@
-# Set update schedule for GitHub Actions
+---
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -6,8 +6,26 @@ updates:
     schedule:
       # Check for updates to GitHub Actions every weekday
       interval: "daily"
+    groups:
+      # One PR for all action updates instead of one per action.
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
-      # Check for updates to GitHub Actions every weekday
+      # Check for updates to Go modules every week
       interval: "weekly"
+    groups:
+      # Minor and patch updates land together in one PR; major updates still
+      # get a PR each, since they usually need code changes.
+      go-modules:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      # Check for updates to Dockerfile base images every week
+      interval: "weekly"
+    groups:
+      docker:
+        patterns: ["*"]

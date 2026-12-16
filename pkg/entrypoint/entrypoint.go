@@ -23,8 +23,8 @@ import (
 //nolint:gochecknoglobals
 var CLI struct {
 	Logging struct {
-		Level  string `help:"logging level" default:"info"`
-		Format string `help:"logging format (${enum})" enum:"console,json" default:"json"`
+		Level  string `default:"info" help:"logging level"`
+		Format string `default:"json" enum:"console,json"  help:"logging format (${enum})"`
 	} `embed:"" prefix:"logging."`
 
 	Assets assets.Config      `embed:"" prefix:"assets."`
@@ -37,7 +37,7 @@ var CLI struct {
 			List struct {
 			} `cmd:"" help:"list embedded files in the binary"`
 			Cat struct {
-				Filename string `arg:"" name:"filename" help:"embedded file to emit to stdout"`
+				Filename string `arg:"" help:"embedded file to emit to stdout" name:"filename"`
 			} `cmd:"" help:"output the specifid file to stdout"`
 		} `cmd:""`
 	} `cmd:""`
@@ -68,11 +68,11 @@ func configDirListGet() ([]string, []string) {
 		})...)
 	}
 
-	var curDirConfigFiles []string = lo.Map(supportedFmts, func(ext string, _ int) string {
+	curDirConfigFiles := lo.Map(supportedFmts, func(ext string, _ int) string {
 		return configFileName(".", ext)
 	})
 
-	var homeDirConfigFiles []string = lo.Map(curDirConfigFiles, func(configFileName string, _ int) string {
+	homeDirConfigFiles := lo.Map(curDirConfigFiles, func(configFileName string, _ int) string {
 		return path.Join(os.Getenv("HOME"), configFileName)
 	})
 
