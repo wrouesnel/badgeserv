@@ -12,6 +12,8 @@ predefined_badges:
           parameter: "2"
     # Target is the the endpoint and can be templated
     target: https://dummyjson.com/products/{{ parameter }}
+    # Optional proxy server (http, https, socks5 or socks5h) to fetch the target through
+    # proxy: http://proxy.internal:3128
     # This is just a regular dynamic badge template
     label: "{{ r.brand }}"
     message: "{{ r.title }}"

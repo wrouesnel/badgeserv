@@ -4,7 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
+	"sort"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -26,6 +30,8 @@ import (
 
 var (
 	ErrPredefinedBadgeNotFound = errors.New("Predefined badge name not found")
+	ErrProxyNotAllowed         = errors.New("request-specified proxies are disabled on this server")
+	ErrProxyScheme             = errors.New("proxy URL scheme must be http, https, socks5 or socks5h")
 )
 
 // ApiImpl implements the actual nmap-api.
@@ -35,20 +41,98 @@ type apiImpl struct {
 	minify           *minify.M
 	httpClient       *resty.Client
 	predefinedBadges *badgeconfig.Config
+	allowProxy       bool
 	logger           *zap.Logger
 }
 
 const DynamicBadgeResponseName = "r"
 
+// DecodeTargetResponse decodes a dynamic badge target's JSON response for
+// templating. JSON numbers which are whole are decoded as integers rather than
+// floats, so they render as "120" rather than "120.000000".
+func DecodeTargetResponse(body []byte) (interface{}, error) {
+	var responseData interface{}
+	if err := json.Unmarshal(body, &responseData); err != nil {
+		return nil, errors.Wrap(err, "DecodeTargetResponse")
+	}
+	return integralNumbers(responseData), nil
+}
+
+// integralNumbers replaces whole float64 values in decoded JSON with int64s.
+func integralNumbers(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case float64:
+		if typed == math.Trunc(typed) && math.Abs(typed) < 1<<53 {
+			return int64(typed)
+		}
+		return typed
+	case map[string]interface{}:
+		for k, v := range typed {
+			typed[k] = integralNumbers(v)
+		}
+		return typed
+	case []interface{}:
+		for i, v := range typed {
+			typed[i] = integralNumbers(v)
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
 func (a *apiImpl) generateETag(in []byte) string {
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(in))
+}
+
+// clientFor returns the HTTP client to fetch a target with: the server's own
+// client, or for a request-specified proxy a client which uses it. The cleanup
+// function releases the proxy client's connections.
+func (a *apiImpl) clientFor(proxy string) (*resty.Client, func(), error) {
+	if proxy == "" {
+		return a.httpClient, func() {}, nil
+	}
+	if !a.allowProxy {
+		return nil, nil, ErrProxyNotAllowed
+	}
+
+	proxyURL, err := url.Parse(proxy)
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "proxy URL could not be parsed")
+	}
+	switch proxyURL.Scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, nil, ErrProxyScheme
+	}
+
+	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, nil, errors.New("BUG: http.DefaultTransport is not an *http.Transport")
+	}
+	transport := defaultTransport.Clone()
+	transport.Proxy = http.ProxyURL(proxyURL)
+
+	client := resty.NewWithClient(&http.Client{Transport: transport, Timeout: a.httpClient.GetClient().Timeout})
+	client.Header = a.httpClient.Header.Clone()
+
+	return client, transport.CloseIdleConnections, nil
 }
 
 func (a *apiImpl) GetBadgeDynamic(ctx echo.Context, params GetBadgeDynamicParams) error {
 	target := params.Target
 
-	a.logger.Debug("Making outbound request", zap.String("target", target))
-	resp, err := a.httpClient.NewRequest().Get(target)
+	httpClient, cleanup, err := a.clientFor(lo.FromPtr(params.Proxy))
+	if err != nil {
+		return ctx.JSON(http.StatusBadRequest, &ClientError{
+			Description: "Proxy could not be used",
+			Error:       err.Error(),
+		})
+	}
+	defer cleanup()
+
+	a.logger.Debug("Making outbound request", zap.String("target", target), zap.Bool("request_proxy", params.Proxy != nil))
+	resp, err := httpClient.NewRequest().Get(target)
 	if err != nil {
 		a.logger.Debug("Outbound HTTP request failed", zap.Error(err))
 		return ctx.JSON(http.StatusBadGateway, &ClientError{
@@ -57,8 +141,8 @@ func (a *apiImpl) GetBadgeDynamic(ctx echo.Context, params GetBadgeDynamicParams
 		})
 	}
 
-	var responseData interface{}
-	if err := json.Unmarshal(resp.Body(), &responseData); err != nil {
+	responseData, err := DecodeTargetResponse(resp.Body())
+	if err != nil {
 		return ctx.JSON(http.StatusBadGateway, &ClientError{
 			Description: "Response could not be unmarshalled to JSON",
 			Error:       err.Error(),
@@ -75,9 +159,55 @@ func (a *apiImpl) GetBadgeDynamic(ctx echo.Context, params GetBadgeDynamicParams
 	}, templateCtx)
 }
 
+// PredefinedBadgeList returns the predefined badges, sorted by name, with their
+// parameters sorted by name and their example URLs relative to the API root.
+func PredefinedBadgeList(predefinedBadgeConfig *badgeconfig.Config) []PredefinedBadgeDesc {
+	predefinedBadges := []PredefinedBadgeDesc{}
+	if predefinedBadgeConfig == nil {
+		return predefinedBadges
+	}
+
+	for predefinedName, predefinedDesc := range predefinedBadgeConfig.PredefinedBadges {
+		examples := []PredefinedBadgeExample{}
+		for _, example := range predefinedDesc.Examples {
+			exampleURL := url.URL{Path: fmt.Sprintf("badge/predefined/%s", url.PathEscape(predefinedName))}
+			qry := exampleURL.Query()
+			for k, v := range example.Parameters {
+				qry.Set(k, v)
+			}
+			exampleURL.RawQuery = qry.Encode()
+
+			examples = append(examples, PredefinedBadgeExample{
+				Description: example.Description,
+				Url:         exampleURL.String(),
+			})
+		}
+
+		parameters := lo.MapToSlice(predefinedDesc.Parameters, func(k string, v string) ParameterDesc {
+			return ParameterDesc{Name: k, Description: v}
+		})
+		sort.Slice(parameters, func(i, j int) bool {
+			return strings.Compare(parameters[i].Name, parameters[j].Name) < 0
+		})
+
+		predefinedBadges = append(predefinedBadges, PredefinedBadgeDesc{
+			Name:        predefinedName,
+			Description: predefinedDesc.Description,
+			Parameters:  parameters,
+			Examples:    examples,
+		})
+	}
+
+	sort.Slice(predefinedBadges, func(i, j int) bool {
+		return strings.Compare(predefinedBadges[i].Name, predefinedBadges[j].Name) < 0
+	})
+
+	return predefinedBadges
+}
+
 func (a *apiImpl) GetBadgePredefined(ctx echo.Context) error {
-	//TODO implement me
-	panic("implement me")
+	ctx.Response().Header().Set(httpheaders.CacheControl, "no-cache")
+	return ctx.JSON(http.StatusOK, PredefinedBadgeList(a.predefinedBadges))
 }
 
 func (a *apiImpl) GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedName string, params GetBadgePredefinedPredefinedNameParams) error {
@@ -122,8 +252,19 @@ func (a *apiImpl) GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedN
 		})
 	}
 
-	return a.GetBadgeDynamic(ctx, GetBadgeDynamicParams{
+	var proxy *string
+	if badgeDef.Proxy != "" {
+		proxy = &badgeDef.Proxy
+	}
+
+	// The predefined badge's proxy comes from the server's configuration, so it
+	// is used even if request-specified proxies are disabled.
+	predefinedAPI := *a
+	predefinedAPI.allowProxy = true
+
+	return predefinedAPI.GetBadgeDynamic(ctx, GetBadgeDynamicParams{
 		Target:  target,
+		Proxy:   proxy,
 		Label:   &badgeDef.Label,
 		Message: &badgeDef.Message,
 		Color:   &badgeDef.Color,
@@ -134,64 +275,49 @@ func (a *apiImpl) GetBadgeStatic(ctx echo.Context, params GetBadgeStaticParams) 
 	return a.getBadge(ctx, params, nil)
 }
 
-func (a *apiImpl) parseTemplate(ctx echo.Context, paramName string, templateString string) (*pongo2.Template, error) {
-	tmpl, err := pongo2.FromBytes([]byte(templateString))
+// renderTemplate parses and executes one of a badge's templates. A failure is
+// returned as the ClientError to respond with.
+func renderTemplate(paramName string, templateString string, templateCtx pongo2.Context) (string, *ClientError) {
+	tmpl, err := pongo2.FromString(templateString)
 	if err != nil {
-		return nil, ctx.JSON(http.StatusBadRequest, &ClientError{
+		return "", &ClientError{
 			Description: fmt.Sprintf("%s template is invalid", paramName),
 			Error:       err.Error(),
-		})
+		}
 	}
-	return tmpl, nil
-}
-
-func (a *apiImpl) executeTemplate(ctx echo.Context, paramName string, template *pongo2.Template, templateCtx pongo2.Context) (string, error) {
-	// Execute the templates
-	result, err := template.Execute(templateCtx)
+	result, err := tmpl.Execute(templateCtx)
 	if err != nil {
-		return "", ctx.JSON(http.StatusBadRequest, &ClientError{
+		return "", &ClientError{
 			Description: fmt.Sprintf("%s template execution failed", paramName),
 			Error:       err.Error(),
-		})
+		}
 	}
 	return result, nil
 }
 
 func (a *apiImpl) getBadge(ctx echo.Context, params GetBadgeStaticParams, templateCtx pongo2.Context) error {
 	if templateCtx == nil {
-		templateCtx = map[string]interface{}{}
+		templateCtx = pongo2.Context{}
 	}
 
-	// Parse the incoming templates
-	labelTmpl, err := a.parseTemplate(ctx, "Label", lo.FromPtr(params.Label))
-	if err != nil {
-		return err
-	}
-	messageTmpl, err := a.parseTemplate(ctx, "Message", lo.FromPtr(params.Message))
-	if err != nil {
-		return err
-	}
-	colorTmpl, err := a.parseTemplate(ctx, "Color", lo.FromPtr(params.Color))
-	if err != nil {
-		return err
-	}
-
-	// Execute the templates
-	label, err := a.executeTemplate(ctx, "Label", labelTmpl, templateCtx)
-	if err != nil {
-		return err
-	}
-	message, err := a.executeTemplate(ctx, "Message", messageTmpl, templateCtx)
-	if err != nil {
-		return err
-	}
-	color, err := a.executeTemplate(ctx, "Color", colorTmpl, templateCtx)
-	if err != nil {
-		return err
+	rendered := map[string]string{}
+	for _, field := range []struct {
+		name     string
+		template *string
+	}{{"Label", params.Label}, {"Message", params.Message}, {"Color", params.Color}} {
+		result, clientErr := renderTemplate(field.name, lo.FromPtr(field.template), templateCtx)
+		if clientErr != nil {
+			return ctx.JSON(http.StatusBadRequest, clientErr)
+		}
+		rendered[field.name] = result
 	}
 
 	// Create the badge
-	badge, err := a.badgeService.CreateBadge(badges.BadgeDesc{Title: label, Text: message, Color: color})
+	badge, err := a.badgeService.CreateBadge(badges.BadgeDesc{
+		Title: rendered["Label"],
+		Text:  rendered["Message"],
+		Color: rendered["Color"],
+	})
 	if err != nil {
 		return ctx.JSON(http.StatusInternalServerError, &ClientError{
 			Description: "Badge generation failed",
@@ -222,6 +348,8 @@ type Config struct {
 	BadgeService     badges.BadgeService
 	HTTPClient       *resty.Client
 	PredefinedBadges *badgeconfig.Config
+	// AllowRequestProxy permits dynamic badge requests to name a proxy server.
+	AllowRequestProxy bool
 }
 
 // NewAPI returns the API server instance and the version prefix.
@@ -241,6 +369,7 @@ func NewAPI(apiConfig *Config) (ServerInterface, string) {
 		minifier,
 		apiConfig.HTTPClient,
 		apiConfig.PredefinedBadges,
+		apiConfig.AllowRequestProxy,
 		zap.L().With(zap.String("app_version", version.Version), zap.String("api_version", apiVersion)),
 	}, apiVersion
 }

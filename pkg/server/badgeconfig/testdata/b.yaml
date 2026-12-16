@@ -1,0 +1,5 @@
+predefined_badges:
+  two:
+    target: http://example.com/two
+    proxy: socks5://proxy:1080
+    message: two

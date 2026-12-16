@@ -91,7 +91,11 @@
             <form id="dynamic-badges" class="row d-flex justify-content-center">
                 <div class="col-10">
                     <div class="input-group mb-3">
-                        <input class="form-control" aria-label="Label" type="text" id="dynamic-target" name="target" placeholder="Target URL"/>
+                        <input class="form-control" aria-label="Target URL" type="text" id="dynamic-target" name="target" placeholder="Target URL"/>
+                    </div>
+
+                    <div class="input-group mb-3">
+                        <input class="form-control" aria-label="Proxy" type="text" id="dynamic-proxy" name="proxy" placeholder="Proxy URL (optional: http://, https://, socks5://)"/>
                     </div>
 
                     <div class="input-group mb-3">
@@ -114,6 +118,42 @@
 
                 <div id="dynamic-result" class="input-group mb-3 d-flex justify-content-center"></div>
             </form>
+
+            <details id="pongo2-help" class="mb-3">
+                <summary><strong>Templating help</strong>: extracting values from the target response</summary>
+                <div class="mt-3">
+                    <p>Label, message and color are each a <a href="https://github.com/flosch/pongo2">pongo2</a>
+                    template, with the target's JSON response in the variable <code>{{ PongoHelp.ResponseName }}</code>.
+                    pongo2 follows the <a href="https://django.readthedocs.io/en/1.7.x/topics/templates.html">Django 1.7 template syntax</a>:
+                    values go in double braces, filters follow a <code>|</code>, and tags such as <code>if</code> and
+                    <code>for</code> go in brace-percent blocks. A field that doesn't exist renders as empty text.</p>
+                    <p>Given this target response:</p>
+                    <pre class="bg-light p-2">{{ PongoHelp.SampleResponse }}</pre>
+                    <table class="table table-sm">
+                        <thead>
+                            <tr>
+                                <th scope="col">Template</th>
+                                <th scope="col">Renders as</th>
+                                <th scope="col"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for example in PongoHelp.Examples %}
+                            <tr>
+                                <td><code>{{ example.Template }}</code></td>
+                                <td><samp>{{ example.Result }}</samp></td>
+                                <td>{{ example.Description }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                    <p>Built-in filters:
+                    {% for filter in PongoHelp.Filters %}<code>{{ filter }}</code>{% if not forloop.Last %}, {% endif %}{% endfor %}.
+                    They are described in the
+                    <a href="https://docs.djangoproject.com/en/1.7/ref/templates/builtins/#built-in-filter-reference">Django filter reference</a>.</p>
+                    <p>Remember to URL-encode templates when writing badge URLs by hand: the form above does it for you.</p>
+                </div>
+            </details>
         </section>
 
         <div class="row">
@@ -123,6 +163,7 @@
                     <thead>
                         <tr>
                             <th scope="col">Name</th>
+                            <th scope="col">Description</th>
                             <th scope="col">Parameters</th>
                             <th scope="col">Examples</th>
                         </tr>
@@ -130,7 +171,8 @@
                     <tbody>
                         {% for predefined in PredefinedBadges %}
                             <tr id="predefined-{{predefined.Name}}">
-                                <td>{{predefined.Name}}</td>
+                                <td><code>{{predefined.Name}}</code></td>
+                                <td>{{predefined.Description}}</td>
                                 <td>
                                     <table class="table">
                                         {% for v in predefined.Parameters %}
@@ -146,7 +188,7 @@
                                         <tbody>
                                             {% for example in predefined.Examples %}
                                             <tr>
-                                                <td class="table-fit"><img src="/api/{{ApiVersionPrefix}}/{{example.URL}}" alt="{{example.Description}}"/></td>
+                                                <td class="table-fit"><img src="/api/{{ApiVersionPrefix}}/{{example.Url}}" alt="{{example.Description}}"/></td>
                                                 <td>{{example.Description}}</td>
                                             </tr>
                                             {% endfor %}

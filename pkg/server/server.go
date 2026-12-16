@@ -4,9 +4,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/brpaz/echozap"
@@ -32,13 +29,15 @@ type APIServerConfig struct {
 	Host   string `default:""                                         help:"Host the API should be served on"`
 	Port   int    `default:"8080"                                     help:"Port to serve on"`
 
-	HTTPClient APIHTTPClientConfig `embed:"" prefix:"http"`
+	HTTPClient APIHTTPClientConfig `embed:"" prefix:"http."`
 }
 
 // APIHTTPClientConfig configures the outbound HTTP request globals.
 type APIHTTPClientConfig struct {
 	Timeout   time.Duration `default:"3s" help:"Default HTTP request timeout"`
 	UserAgent string        `default:""   help:"User Agent string to send with requests"`
+	// AllowRequestProxy lets dynamic badge requests name a proxy server.
+	AllowRequestProxy bool `default:"true" help:"Allow dynamic badge requests to specify a proxy server" negatable:""`
 }
 
 var (
@@ -63,69 +62,6 @@ func loadBadgeConfig(badgeConfigDir string) (*badgeconfig.Config, error) {
 	return predefinedBadgeConfig, nil
 }
 
-func getPredefinedBadgesTemplateData(predefinedBadgeConfig *badgeconfig.Config) interface{} {
-	type templatePredefinedExample struct {
-		Description string
-		URL         string
-	}
-
-	type templateParameter struct {
-		Name        string
-		Description string
-	}
-
-	type templatePredefinedBadge struct {
-		Name       string
-		Examples   []templatePredefinedExample
-		Parameters []templateParameter
-	}
-
-	if predefinedBadgeConfig == nil {
-		return []templatePredefinedBadge{}
-	}
-
-	predefinedBadges := []templatePredefinedBadge{}
-	for predefinedName, predefinedDesc := range predefinedBadgeConfig.PredefinedBadges {
-		exampleDefs := []templatePredefinedExample{}
-		for _, example := range predefinedDesc.Examples {
-			exampleURL := url.URL{Path: fmt.Sprintf("badge/predefined/%s/", predefinedName)}
-			qry := exampleURL.Query()
-			for k, v := range example.Parameters {
-				qry.Set(k, v)
-			}
-			exampleURL.RawQuery = qry.Encode()
-
-			exampleDefs = append(exampleDefs, templatePredefinedExample{
-				Description: example.Description,
-				URL:         exampleURL.String(),
-			})
-		}
-
-		parameterList := lo.MapToSlice(predefinedDesc.Parameters, func(k string, v string) templateParameter {
-			return templateParameter{
-				Name:        k,
-				Description: v,
-			}
-		})
-
-		sort.Slice(parameterList, func(i, j int) bool {
-			return strings.Compare(parameterList[i].Name, parameterList[j].Name) < 0
-		})
-
-		predefinedBadges = append(predefinedBadges, templatePredefinedBadge{
-			Name:       predefinedName,
-			Examples:   exampleDefs,
-			Parameters: parameterList,
-		})
-	}
-
-	sort.Slice(predefinedBadges, func(i, j int) bool {
-		return strings.Compare(predefinedBadges[i].Name, predefinedBadges[j].Name) < 0
-	})
-
-	return predefinedBadges
-}
-
 // API launches an ApiV1 instance server and manages it's lifecycle.
 func API(serverConfig APIServerConfig, badgeConfig badges.BadgeConfig, assetConfig assets.Config, badgeConfigDir string) error {
 	logger := zap.L()
@@ -143,7 +79,8 @@ func API(serverConfig APIServerConfig, badgeConfig badges.BadgeConfig, assetConf
 		httpClient.SetHeader(httpheaders.UserAgent, serverConfig.HTTPClient.UserAgent)
 	}
 	httpClient.SetTimeout(serverConfig.HTTPClient.Timeout)
-	logger.Info("HTTP client initialized", zap.Bool("proxy_set", httpClient.IsProxySet()))
+	logger.Info("HTTP client initialized", zap.Bool("proxy_set", httpClient.IsProxySet()),
+		zap.Bool("allow_request_proxy", serverConfig.HTTPClient.AllowRequestProxy))
 
 	badgeService := badges.NewBadgeService(&badgeConfig)
 
@@ -152,6 +89,8 @@ func API(serverConfig APIServerConfig, badgeConfig badges.BadgeConfig, assetConf
 		BadgeService:     badgeService,
 		HTTPClient:       httpClient,
 		PredefinedBadges: predefinedBadgeConfig,
+
+		AllowRequestProxy: serverConfig.HTTPClient.AllowRequestProxy,
 	}
 	apiInstance, apiPrefix := api.NewAPI(apiConfig)
 
@@ -169,7 +108,12 @@ func API(serverConfig APIServerConfig, badgeConfig badges.BadgeConfig, assetConf
 		"Description": version.Description,
 	}
 	templateGlobals["Colors"] = badgeService.Colors
-	templateGlobals["PredefinedBadges"] = getPredefinedBadgesTemplateData(predefinedBadgeConfig)
+	pongoHelp, err := NewPongoHelp()
+	if err != nil {
+		return errors.Wrap(err, "API")
+	}
+	templateGlobals["PongoHelp"] = pongoHelp
+	templateGlobals["PredefinedBadges"] = api.PredefinedBadgeList(predefinedBadgeConfig)
 
 	logger.Info("Starting API server")
 	if err := Server(serverConfig, assetConfig, templateGlobals, APIConfigure(serverConfig, apiInstance, apiPrefix)); err != nil {

@@ -31,9 +31,10 @@ type BadgeExample struct {
 
 type BadgeDefinition struct {
 	BadgeDesc   `mapstructure:",squash"`
-	Target      string            `help:"target URL to resolve badge data from" mapstructure:"target"`
-	Parameters  map[string]string `help:"Accepted parameters for the interface" mapstructure:"parameters"`
-	Examples    []BadgeExample    `help:"List of example badges to include"     mapstructure:"examples"`
+	Target      string            `help:"target URL to resolve badge data from"        mapstructure:"target"`
+	Proxy       string            `help:"proxy server URL to fetch the target through" mapstructure:"proxy"`
+	Parameters  map[string]string `help:"Accepted parameters for the interface"        mapstructure:"parameters"`
+	Examples    []BadgeExample    `help:"List of example badges to include"            mapstructure:"examples"`
 	Description string            `mapstructure:"description"`
 }
 

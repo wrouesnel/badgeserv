@@ -1,0 +1,4 @@
+predefined_badges:
+  one:
+    target: http://example.com/one
+    message: one
