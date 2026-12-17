@@ -8,7 +8,7 @@
 
     <script src="/js/jquery-3.6.1.js" type="application/javascript"></script>
     <script src="/js/bootstrap.js" type="application/javascript"></script>
-    <script src="/js/badgeserv.js" defer></script>
+    <script src="/js/badgeserv.js" data-api-base="{{ ApiBasePath }}" defer></script>
     <style>
         .block {
             background-color: #f9f9f9;
@@ -45,7 +45,7 @@
                     <p>All badge inputs understand
                     <a href="https://www.schlachter.tech/solutions/pongo2-template-engine/">pongo2</a> templating inputs
                     (<a href="https://django.readthedocs.io/en/1.7.x/topics/templates.html">Django 1.7 compatible syntax</a>)</p>
-                <p>The Swagger UI is available on <a href="/api/v1/ui">/api/v1/ui</a></p>
+                <p>The Swagger UI is available on <a href="{{ ApiBasePath }}/ui">{{ ApiBasePath }}/ui</a></p>
             </div>
         </section>
 
@@ -55,7 +55,7 @@
             </div>
             <div class="col-12" style="text-align: center">
                 {% for colorMapping in Colors %}
-                <img src="/api/v1/badge/static?message={{colorMapping.Name}}&color={{colorMapping.Name}}" alt="{{colorMapping.Name}}"/>
+                <img src="{{ ApiBasePath }}/badge/static?message={{colorMapping.Name}}&color={{colorMapping.Name}}" alt="{{colorMapping.Name}}"/>
                 {% endfor %}
             </div>
         </section>
@@ -94,9 +94,11 @@
                         <input class="form-control" aria-label="Target URL" type="text" id="dynamic-target" name="target" placeholder="Target URL"/>
                     </div>
 
+                    {% if AllowRequestProxy %}
                     <div class="input-group mb-3">
-                        <input class="form-control" aria-label="Proxy" type="text" id="dynamic-proxy" name="proxy" placeholder="Proxy URL (optional: http://, https://, socks5://)"/>
+                        <input class="form-control" aria-label="Proxy" type="text" id="dynamic-proxy" name="proxy" placeholder="Proxy URL (optional: http://, https://, socks5://, socks5h://)"/>
                     </div>
+                    {% endif %}
 
                     <div class="input-group mb-3">
                         <input class="form-control" aria-label="Label" type="text" id="dynamic-label" name="label" placeholder="Label"/>
@@ -188,7 +190,7 @@
                                         <tbody>
                                             {% for example in predefined.Examples %}
                                             <tr>
-                                                <td class="table-fit"><img src="/api/{{ApiVersionPrefix}}/{{example.Url}}" alt="{{example.Description}}"/></td>
+                                                <td class="table-fit"><img src="{{ ApiBasePath }}/{{example.Url}}" alt="{{example.Description}}"/></td>
                                                 <td>{{example.Description}}</td>
                                             </tr>
                                             {% endfor %}

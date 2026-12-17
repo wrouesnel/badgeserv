@@ -51,25 +51,31 @@ var pongoHelpExamples = []PongoHelpExample{
 }
 
 // pongoHelpFilters are the pongo2 built-in filters useful in badges: those
-// which only produce HTML are left out.
+// which only produce HTML, and those banned from user templates (api's
+// bannedFilters), are left out.
 //
 //nolint:gochecknoglobals
 var pongoHelpFilters = []string{
-	"add", "capfirst", "center", "cut", "date", "default", "default_if_none", "divisibleby", "first",
-	"float", "floatformat", "get_digit", "integer", "join", "last", "length", "length_is", "ljust",
-	"lower", "make_list", "pluralize", "rjust", "slice", "split", "stringformat", "time", "title",
+	"add", "capfirst", "cut", "date", "default", "default_if_none", "divisibleby", "first",
+	"float", "floatformat", "get_digit", "integer", "join", "last", "length", "length_is",
+	"lower", "make_list", "pluralize", "slice", "split", "time", "title",
 	"truncatechars", "truncatewords", "upper", "urlencode", "wordcount", "yesno",
 }
 
 // NewPongoHelp renders the inline pongo2 help's examples.
 func NewPongoHelp() (*PongoHelp, error) {
-	response, err := api.DecodeTargetResponse([]byte(pongoHelpSampleResponse))
+	return renderPongoHelp(pongoHelpSampleResponse, pongoHelpExamples)
+}
+
+// renderPongoHelp renders examples against sampleResponse.
+func renderPongoHelp(sampleResponse string, exampleTemplates []PongoHelpExample) (*PongoHelp, error) {
+	response, err := api.DecodeTargetResponse([]byte(sampleResponse))
 	if err != nil {
 		return nil, errors.Wrap(err, "NewPongoHelp: sample response")
 	}
 
-	examples := make([]PongoHelpExample, 0, len(pongoHelpExamples))
-	for _, example := range pongoHelpExamples {
+	examples := make([]PongoHelpExample, 0, len(exampleTemplates))
+	for _, example := range exampleTemplates {
 		tmpl, err := api.ParseTextTemplate(example.Template)
 		if err != nil {
 			return nil, errors.Wrapf(err, "NewPongoHelp: parsing %q", example.Template)
@@ -84,7 +90,7 @@ func NewPongoHelp() (*PongoHelp, error) {
 
 	return &PongoHelp{
 		ResponseName:   api.DynamicBadgeResponseName,
-		SampleResponse: pongoHelpSampleResponse,
+		SampleResponse: sampleResponse,
 		Examples:       examples,
 		Filters:        pongoHelpFilters,
 	}, nil

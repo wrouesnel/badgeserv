@@ -142,6 +142,8 @@ paths:
             image/svg+xml:
               schema:
                 type: string
+        "304":
+          description: Not Modified, when If-None-Match matches the badge's ETag
         "400":
           description: Client Error
           content:
@@ -159,15 +161,18 @@ paths:
       parameters:
       - in: query
         name: target
-        description: URL of the server to fetch dynamic data from.
+        description: |
+          http or https URL to fetch the badge's data from: a JSON response of at most 1 MiB. Unless the server
+          allows private targets, it must resolve to public addresses, through any redirects.
         required: true
         schema:
           type: string
       - in: query
         name: proxy
         description: |
-          Proxy server URL to make the request to the target through (http, https or socks5 scheme). If not
-          specified, the server's default proxy configuration (from HTTP_PROXY, HTTPS_PROXY and NO_PROXY) is used.
+          Proxy server URL to make the request to the target through (http, https, socks5 or socks5h scheme), if
+          the server allows request proxies. If not specified, the server's default proxy configuration (from
+          HTTP_PROXY, HTTPS_PROXY and NO_PROXY) is used.
         required: false
         schema:
           type: string
@@ -196,8 +201,16 @@ paths:
             image/svg+xml:
               schema:
                 type: string
+        "304":
+          description: Not Modified, when If-None-Match matches the badge's ETag
         "400":
           description: Client Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientError"
+        "502":
+          description: The target could not be fetched, or its response decoded
           content:
             application/json:
               schema:
@@ -258,7 +271,9 @@ paths:
       tags:
       - generate
       description: |
-        Generate a predefined badge based on the supplied parameters
+        Generate a predefined badge. The badge's parameters, as GET /badge/predefined lists them, are given as query
+        parameters. Each is escaped for use as a URL path segment or query value before it goes into the badge's
+        target.
       parameters:
       - in: path
         name: predefined_name
@@ -266,14 +281,6 @@ paths:
         required: true
         schema:
           type: string
-      - in: query
-        name: params
-        description: Predefined badges may define custom parameters to control templating.
-        schema:
-          type: object
-          additionalProperties: true
-        style: form
-        explode: true
       responses:
         "200":
           description: Returns the badge
@@ -281,8 +288,22 @@ paths:
             image/svg+xml:
               schema:
                 type: string
+        "304":
+          description: Not Modified, when If-None-Match matches the badge's ETag
         "400":
           description: Client Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientError"
+        "404":
+          description: There is no predefined badge of that name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClientError"
+        "502":
+          description: The target could not be fetched, or its response decoded
           content:
             application/json:
               schema:

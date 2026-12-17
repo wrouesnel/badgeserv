@@ -1,12 +1,14 @@
 // Attach listeners to get the dynamic badge generation we want
 
+// The API's base path, which depends on the server's --prefix.
+const apiBase = document.currentScript.dataset.apiBase;
+
 async function updateBadge(type) {
     const data = new FormData(event.currentTarget);
     const value = Object.fromEntries(data.entries());
     const queryString = $.param(value);
 
-    const baseUrl = window.location.origin;
-    const imgUrl = baseUrl + "/api/v1/badge/" + type + "?" + queryString
+    const imgUrl = apiBase + "/badge/" + type + "?" + queryString
 
     const badge = document.createElement("img");
     badge.src = imgUrl

@@ -26,12 +26,12 @@ import (
 	"go.withmatt.com/httpheaders"
 )
 
-//go:generate oapi-codegen -generate types,server,spec -package api -o api.gen.go openapi.yaml
+//go:generate oapi-codegen -generate types,server -package api -o api.gen.go openapi.yaml
 
 var (
 	ErrPredefinedBadgeNotFound = errors.New("Predefined badge name not found")
 	ErrProxyNotAllowed         = errors.New("request-specified proxies are disabled on this server")
-	ErrProxyScheme             = errors.New("proxy URL scheme must be http, https, socks5 or socks5h")
+	ErrProxyScheme             = errors.New("proxy must be an http, https, socks5 or socks5h URL")
 )
 
 // ApiImpl implements the actual nmap-api.
@@ -40,8 +40,10 @@ type apiImpl struct {
 	badgeService     badges.BadgeService
 	minify           *minify.M
 	httpClient       *resty.Client
+	baseTransport    *http.Transport
 	predefinedBadges *badgeconfig.Config
 	allowProxy       bool
+	allowPrivate     bool
 	logger           *zap.Logger
 }
 
@@ -81,82 +83,62 @@ func integralNumbers(value interface{}) interface{} {
 	}
 }
 
-func (a *apiImpl) generateETag(in []byte) string {
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(in))
+// generateETag returns a strong entity tag for a response body.
+func generateETag(in []byte) string {
+	return fmt.Sprintf("\"sha256-%x\"", sha256.Sum256(in))
 }
 
-// clientFor returns the HTTP client to fetch a target with: the server's own
-// client, or for a request-specified proxy a client which uses it. The cleanup
-// function releases the proxy client's connections.
-func (a *apiImpl) clientFor(proxy string) (*resty.Client, func(), error) {
-	if proxy == "" {
-		return a.httpClient, func() {}, nil
+// etagMatches reports whether an If-None-Match header matches etag.
+func etagMatches(ifNoneMatch string, etag string) bool {
+	for _, candidate := range strings.Split(ifNoneMatch, ",") {
+		candidate = strings.TrimPrefix(strings.TrimSpace(candidate), "W/")
+		if candidate == etag || candidate == "*" {
+			return true
+		}
 	}
-	if !a.allowProxy {
-		return nil, nil, ErrProxyNotAllowed
-	}
-
-	proxyURL, err := url.Parse(proxy)
-	if err != nil {
-		return nil, nil, errors.Wrap(err, "proxy URL could not be parsed")
-	}
-	switch proxyURL.Scheme {
-	case "http", "https", "socks5", "socks5h":
-	default:
-		return nil, nil, ErrProxyScheme
-	}
-
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, nil, errors.New("BUG: http.DefaultTransport is not an *http.Transport")
-	}
-	transport := defaultTransport.Clone()
-	transport.Proxy = http.ProxyURL(proxyURL)
-
-	client := resty.NewWithClient(&http.Client{Transport: transport, Timeout: a.httpClient.GetClient().Timeout})
-	client.Header = a.httpClient.Header.Clone()
-
-	return client, transport.CloseIdleConnections, nil
+	return false
 }
 
 func (a *apiImpl) GetBadgeDynamic(ctx echo.Context, params GetBadgeDynamicParams) error {
-	target := params.Target
-
-	httpClient, cleanup, err := a.clientFor(lo.FromPtr(params.Proxy))
-	if err != nil {
+	proxy := lo.FromPtr(params.Proxy)
+	if proxy != "" && !a.allowProxy {
 		return ctx.JSON(http.StatusBadRequest, &ClientError{
 			Description: "Proxy could not be used",
-			Error:       err.Error(),
-		})
-	}
-	defer cleanup()
-
-	a.logger.Debug("Making outbound request", zap.String("target", target), zap.Bool("request_proxy", params.Proxy != nil))
-	resp, err := httpClient.NewRequest().Get(target)
-	if err != nil {
-		a.logger.Debug("Outbound HTTP request failed", zap.Error(err))
-		return ctx.JSON(http.StatusBadGateway, &ClientError{
-			Description: "Target HTTP request failed",
-			Error:       err.Error(),
+			Error:       ErrProxyNotAllowed.Error(),
 		})
 	}
 
-	responseData, err := DecodeTargetResponse(resp.Body())
-	if err != nil {
-		return ctx.JSON(http.StatusBadGateway, &ClientError{
-			Description: "Response could not be unmarshalled to JSON",
-			Error:       err.Error(),
-		})
-	}
-
-	templateCtx := map[string]interface{}{}
-	templateCtx[DynamicBadgeResponseName] = responseData
-
-	return a.getBadge(ctx, GetBadgeStaticParams{
+	return a.dynamicBadge(ctx, params.Target, proxy, !a.allowPrivate, true, GetBadgeStaticParams{
 		Label:   params.Label,
 		Message: params.Message,
 		Color:   params.Color,
-	}, templateCtx)
+	})
+}
+
+// dynamicBadge fetches target, through proxy if it isn't empty, and renders a
+// badge from the response. If publicOnly, only public addresses can be
+// fetched. If showErrors, fetch errors are returned to the client; otherwise
+// they're only logged, since they would show the target.
+func (a *apiImpl) dynamicBadge(ctx echo.Context, target string, proxy string, publicOnly bool, showErrors bool, templates GetBadgeStaticParams) error {
+	a.logger.Debug("Making outbound request", zap.String("target", target), zap.Bool("proxy", proxy != ""))
+	body, err := a.fetchTarget(ctx.Request().Context(), target, proxy, publicOnly)
+	if err == nil {
+		var responseData interface{}
+		if responseData, err = DecodeTargetResponse(body); err == nil {
+			return a.getBadge(ctx, templates, pongo2.Context{DynamicBadgeResponseName: responseData})
+		}
+	}
+
+	a.logger.Info("Dynamic badge target failed", zap.Error(err), zap.Bool("predefined", !showErrors))
+	clientErr := &ClientError{Description: "Target could not be fetched or decoded", Error: "see the server log"}
+	status := http.StatusBadGateway
+	if showErrors {
+		clientErr.Error = err.Error()
+		if errors.Is(err, ErrTargetScheme) || errors.Is(err, ErrProxyScheme) {
+			status = http.StatusBadRequest
+		}
+	}
+	return ctx.JSON(status, clientErr)
 }
 
 // PredefinedBadgeList returns the predefined badges, sorted by name, with their
@@ -170,16 +152,18 @@ func PredefinedBadgeList(predefinedBadgeConfig *badgeconfig.Config) []Predefined
 	for predefinedName, predefinedDesc := range predefinedBadgeConfig.PredefinedBadges {
 		examples := []PredefinedBadgeExample{}
 		for _, example := range predefinedDesc.Examples {
-			exampleURL := url.URL{Path: fmt.Sprintf("badge/predefined/%s", url.PathEscape(predefinedName))}
-			qry := exampleURL.Query()
+			qry := url.Values{}
 			for k, v := range example.Parameters {
 				qry.Set(k, v)
 			}
-			exampleURL.RawQuery = qry.Encode()
+			exampleURL := "badge/predefined/" + url.PathEscape(predefinedName)
+			if len(qry) > 0 {
+				exampleURL += "?" + qry.Encode()
+			}
 
 			examples = append(examples, PredefinedBadgeExample{
 				Description: example.Description,
-				Url:         exampleURL.String(),
+				Url:         exampleURL,
 			})
 		}
 
@@ -210,7 +194,7 @@ func (a *apiImpl) GetBadgePredefined(ctx echo.Context) error {
 	return ctx.JSON(http.StatusOK, PredefinedBadgeList(a.predefinedBadges))
 }
 
-func (a *apiImpl) GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedName string, params GetBadgePredefinedPredefinedNameParams) error {
+func (a *apiImpl) GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedName string) error {
 	badgeDef, ok := a.predefinedBadges.PredefinedBadges[predefinedName]
 	if !ok {
 		return ctx.JSON(http.StatusNotFound, &ClientError{
@@ -221,50 +205,35 @@ func (a *apiImpl) GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedN
 
 	targetTemplate, err := ParseTextTemplate(badgeDef.Target)
 	if err != nil {
+		a.logger.Error("Predefined badge target template failed to parse", zap.String("badge", predefinedName), zap.Error(err))
 		return ctx.JSON(http.StatusInternalServerError, &ClientError{
 			Description: "Predefined badge target template failed to parse",
-			Error:       err.Error(),
+			Error:       "see the server log",
 		})
 	}
 
-	// This code should handle things for us .. but it doesn't work with the current generator. So instead parse
-	// from the URL directly.
-	//queryParams := map[string]interface{}{}
-	//if params.Params != nil {
-	//	if params.Params.AdditionalProperties != nil {
-	//		queryParams = params.Params.AdditionalProperties
-	//	}
-	//}
-	queryParams := lo.MapEntries(ctx.Request().URL.Query(), func(queryParamName string, v []string) (string, interface{}) {
-		value := ""
-		if len(v) > 0 {
-			value = v[0]
-		}
+	// The badge's parameters, from the query string, escaped to be used as a
+	// URL path segment or query value: they can't change the target's host,
+	// path or query beyond their own place in it.
+	queryParams := ctx.QueryParams()
+	targetParams := pongo2.Context{}
+	for name := range badgeDef.Parameters {
+		targetParams[name] = strings.ReplaceAll(url.QueryEscape(queryParams.Get(name)), "+", "%20")
+	}
 
-		return queryParamName, value
-	})
-
-	target, err := targetTemplate.Execute(lo.PickByKeys(queryParams, lo.Keys(badgeDef.Parameters)))
+	target, err := executeTextTemplate(targetTemplate, targetParams)
 	if err != nil {
-		return ctx.JSON(http.StatusInternalServerError, &ClientError{
+		// The error could quote the target.
+		a.logger.Info("Predefined badge target template failed to execute", zap.String("badge", predefinedName), zap.Error(err))
+		return ctx.JSON(http.StatusBadRequest, &ClientError{
 			Description: "Predefined badge target template failed to execute",
-			Error:       err.Error(),
+			Error:       "see the server log",
 		})
 	}
 
-	var proxy *string
-	if badgeDef.Proxy != "" {
-		proxy = &badgeDef.Proxy
-	}
-
-	// The predefined badge's proxy comes from the server's configuration, so it
-	// is used even if request-specified proxies are disabled.
-	predefinedAPI := *a
-	predefinedAPI.allowProxy = true
-
-	return predefinedAPI.GetBadgeDynamic(ctx, GetBadgeDynamicParams{
-		Target:  target,
-		Proxy:   proxy,
+	// The badge comes from the server's configuration, so its target can be
+	// any address and its proxy is used even if request proxies are disabled.
+	return a.dynamicBadge(ctx, target, badgeDef.Proxy, false, false, GetBadgeStaticParams{
 		Label:   &badgeDef.Label,
 		Message: &badgeDef.Message,
 		Color:   &badgeDef.Color,
@@ -273,18 +242,6 @@ func (a *apiImpl) GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedN
 
 func (a *apiImpl) GetBadgeStatic(ctx echo.Context, params GetBadgeStaticParams) error {
 	return a.getBadge(ctx, params, nil)
-}
-
-// ParseTextTemplate parses a user-supplied pongo2 template which renders plain
-// text: badge text, colors and target URLs. Autoescaping is off, since the
-// result is escaped where it is used (the badge SVG escapes its text once).
-func ParseTextTemplate(templateString string) (*pongo2.Template, error) {
-	// Parse the template alone first, so errors are reported as the user wrote it.
-	if _, err := pongo2.FromString(templateString); err != nil {
-		return nil, err //nolint:wrapcheck
-	}
-	tmpl, err := pongo2.FromString("{% autoescape off %}" + templateString + "{% endautoescape %}")
-	return tmpl, errors.Wrap(err, "ParseTextTemplate")
 }
 
 // renderTemplate parses and executes one of a badge's templates. A failure is
@@ -297,7 +254,7 @@ func renderTemplate(paramName string, templateString string, templateCtx pongo2.
 			Error:       err.Error(),
 		}
 	}
-	result, err := tmpl.Execute(templateCtx)
+	result, err := executeTextTemplate(tmpl, templateCtx)
 	if err != nil {
 		return "", &ClientError{
 			Description: fmt.Sprintf("%s template execution failed", paramName),
@@ -350,9 +307,28 @@ func (a *apiImpl) svgResponse(ctx echo.Context, svgData string) error {
 		})
 	}
 
-	ctx.Response().Header().Set(httpheaders.Etag, a.generateETag([]byte(svgData)))
+	etag := generateETag(minifiedSvg)
+	ctx.Response().Header().Set(httpheaders.Etag, etag)
 	ctx.Response().Header().Set(httpheaders.CacheControl, "no-cache")
+	if etagMatches(ctx.Request().Header.Get(httpheaders.IfNoneMatch), etag) {
+		return ctx.NoContent(http.StatusNotModified)
+	}
 	return ctx.Blob(http.StatusOK, "image/svg+xml", minifiedSvg)
+}
+
+// newBaseTransport returns a transport like http.DefaultTransport, which
+// target requests start from.
+//
+//nolint:mnd
+func newBaseTransport() *http.Transport {
+	return &http.Transport{ //nolint:exhaustruct
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
 }
 
 // Config provides the up-front configuration necessary to launch an API.
@@ -362,6 +338,9 @@ type Config struct {
 	PredefinedBadges *badgeconfig.Config
 	// AllowRequestProxy permits dynamic badge requests to name a proxy server.
 	AllowRequestProxy bool
+	// AllowPrivateTargets permits dynamic badge requests to fetch from
+	// loopback, private and other non-public addresses.
+	AllowPrivateTargets bool
 }
 
 // NewAPI returns the API server instance and the version prefix.
@@ -380,8 +359,10 @@ func NewAPI(apiConfig *Config) (ServerInterface, string) {
 		apiConfig.BadgeService,
 		minifier,
 		apiConfig.HTTPClient,
+		newBaseTransport(),
 		apiConfig.PredefinedBadges,
 		apiConfig.AllowRequestProxy,
+		apiConfig.AllowPrivateTargets,
 		zap.L().With(zap.String("app_version", version.Version), zap.String("api_version", apiVersion)),
 	}, apiVersion
 }

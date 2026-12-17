@@ -35,9 +35,9 @@ All features can be explored from the swagger UI at `/api/v1/ui`
 
 ### Static Badges
 
-`GET /api/v1/badge/static?name=Name&value=Value&color=green`
+`GET /api/v1/badge/static?label=Name&message=Value&color=green`
 
-Generate simple badges directly from a URL.
+Generate simple badges directly from a URL. The label, message and color are pongo2 templates too (see below).
 
 ### Dynamic Badges
 
@@ -45,6 +45,13 @@ Generate simple badges directly from a URL.
 
 Generate dynamic badges from any JSON endpoint using [pongo2](https://github.com/flosch/pongo2) for data
 extraction. The target's response is available to the label, message and color templates as `r`.
+
+The target must be an `http` or `https` URL whose response is JSON of at most 1 MiB. An error status from it is
+reported as `502 Bad Gateway`. By default the target must resolve to public addresses, as must every redirect it
+gives: loopback, private (RFC 1918, ULA), link-local, shared (CGNAT) and other non-public addresses are refused,
+so the service can't be used to reach the network it runs in. Start the server with
+`--http.allow-private-targets` to allow them, for instance on a private network where every user is trusted.
+Predefined badges, which come from the server's own configuration, can always use private targets.
 
 Pongo2 is a Jinja2-like syntax derivative for Go, and is chosen because it provides advanced features like conditions
 and text handling. Using this language in badge queries, almost any type of data can be handled. The web UI has a
@@ -57,15 +64,24 @@ templating reference with worked examples under the dynamic badge form. For exam
 | `{{ r.tests.passed }}/{{ r.tests.passed + r.tests.failed }}` | `120/123` |
 | `{% if r.tests.failed > 0 %}red{% else %}brightgreen{% endif %}` | `red` |
 
+Templates come from whoever requests a badge, so they're limited. They can't read files or other templates
+(`include`, `ssi`, `import`, `extends`, `block`), define macros, or loop (`for`, `cycle`, `ifchanged`), and `lorem`
+and the padding filters (`ljust`, `rjust`, `center`, `stringformat`) are banned. `floatformat` allows at most 20
+decimal places. Each template may be at most 1024 bytes, and so may what it renders.
+
+Badges carry an `ETag`, and a request with a matching `If-None-Match` gets `304 Not Modified`.
+
 #### Proxies
 
-Outbound requests honour the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` environment variables. A dynamic badge
-request can also name its own proxy with the `proxy` parameter (`http://`, `https://`, `socks5://` or `socks5h://`):
+Outbound requests honour the usual `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` environment variables. If the server
+is started with `--http.allow-request-proxy`, a dynamic badge request can also name its own proxy with the `proxy`
+parameter (`http://`, `https://`, `socks5://` or `socks5h://`):
 
-`GET /api/v1/badge/dynamic?target=http://internal-service/status&proxy=socks5://jump-host:1080&message={{ r.status }}`
+`GET /api/v1/badge/dynamic?target=https://service.example.com/status&proxy=socks5://jump-host:1080&message={{ r.status }}`
 
-Start the server with `--no-http.allow-request-proxy` to refuse request-specified proxies. Predefined badges can set
-a `proxy` in their configuration, which is used either way.
+Request proxies are refused by default, since they let users reach whatever the proxy can. A proxy may be on a
+private address; the target must still be public, unless private targets are allowed. Predefined badges can set a
+`proxy` in their configuration, which is always used.
 
 ### Predefined Badges
 
@@ -73,12 +89,18 @@ a `proxy` in their configuration, which is used either way.
 
 The predefined badge endpoints can be customized and configured when the service is deployed. They are dynamic badges
 with a fixed target and templates, which take named parameters. This is a handy solution for surfacing data which
-requires authentication tokens to retrieve, since the target URL is never shown to the badge's users.
+requires authentication tokens to retrieve, since the target URL is never shown to the badge's users: errors in
+fetching it are only logged.
+
+Each parameter is escaped for use as one URL path segment or query value before it goes into the target (`/`, `?`,
+`#`, `&`, `=` and spaces included), so a parameter can't change the target's host or move it to another path.
+Give each part of a path its own parameter.
 
 `GET /api/v1/badge/predefined` lists the configured badges, their parameters and their example URLs as JSON.
 
 Predefined badges are loaded from every `*.yml` and `*.yaml` file in the directory given by `--badge-config-dir`
-(`/config/badges` in the container). See [examples/sample-badges.yml](examples/sample-badges.yml):
+(`/config/badges` in the container). A file which can't be loaded, or a badge name used in two files, stops the
+server from starting. See [examples/sample-badges.yml](examples/sample-badges.yml):
 
 ```yaml
 predefined_badges:
@@ -110,6 +132,8 @@ to name the file instead (the container sets it to `/config/app/badgeserv.yml`).
 full list of flags.
 
 The server also exposes Prometheus metrics on `/metrics`, and health checks on `/-/live`, `/-/ready` and `/-/started`.
+`--prefix` moves the API, and its Swagger UI, under a path prefix; the web UI follows it. The server logs to stderr,
+and shuts down gracefully on SIGINT or SIGTERM. The exit code is 0 on success, 1 on an error and 80 on a usage error.
 
 ## Building
 
@@ -120,7 +144,7 @@ go run mage.go binary
 
 The build is [golang-template](https://github.com/wrouesnel/golang-template)'s `magebuild`, imported by
 `magefile.go`: `go run mage.go -l` lists the targets. `go run mage.go test` and `go run mage.go lint` are what CI
-runs. The API server code in `api/v1/api.gen.go` is generated from `api/v1/openapi.yaml` by
+runs; the tests cover every statement (`go run mage.go coverage`). The API server code in `api/v1/api.gen.go` is generated from `api/v1/openapi.yaml` by
 `go run mage.go goGenerate`.
 
 ## Acknowledgements

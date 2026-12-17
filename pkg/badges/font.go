@@ -2,7 +2,6 @@ package badges
 
 import (
 	"github.com/golang/freetype/truetype"
-	"go.uber.org/zap"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -10,16 +9,13 @@ type FontCalculator struct {
 	font *truetype.Font
 }
 
+// NewFontCalculator measures text set in font.
 func NewFontCalculator(font *truetype.Font) *FontCalculator {
-	if font == nil {
-		zap.L().Warn("Initialized FontCalculator with nil font. Returning nil!")
-		return nil
-	}
-
 	return &FontCalculator{font: font}
 }
 
-func (fc *FontCalculator) TextWidth(fontSize float64, text string) (int, error) {
+// TextWidth returns the width in pixels of text at fontSize, kerning included.
+func (fc *FontCalculator) TextWidth(fontSize float64, text string) int {
 	scale := fontSize / float64(fc.font.FUnitsPerEm())
 
 	width := 0
@@ -34,5 +30,5 @@ func (fc *FontCalculator) TextWidth(fontSize float64, text string) (int, error) 
 		prev, hasPrev = index, true
 	}
 
-	return int(float64(width) * scale), nil
+	return int(float64(width) * scale)
 }

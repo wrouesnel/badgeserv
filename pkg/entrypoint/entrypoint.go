@@ -18,10 +18,11 @@ import (
 	"github.com/wrouesnel/badgeserv/pkg/server"
 	"github.com/wrouesnel/badgeserv/version"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
-//nolint:gochecknoglobals
-var CLI struct {
+// cliConfig is the command line.
+type cliConfig struct {
 	Logging struct {
 		Level  string `default:"info" help:"logging level"`
 		Format string `default:"json" enum:"console,json"  help:"logging format (${enum})"`
@@ -49,15 +50,12 @@ func configFileName(prefix string, ext string) string {
 	return fmt.Sprintf("%s%s.%s", prefix, version.Name, ext)
 }
 
-func configDirListGet() ([]string, []string) {
-	deferredLogs := []string{}
-
-	// Handle a sensible configuration loader path
-	scope := gap.NewScope(gap.User, version.Name)
-	baseConfigDirs, err := scope.ConfigDirs()
-	if err != nil {
-		deferredLogs = append(deferredLogs, err.Error())
-	}
+// configDirListGet returns the configuration files to look for: in the
+// current directory, the home directory and the user's config directories.
+func configDirListGet() []string {
+	// An error (there's none on Unix) leaves only the current and home
+	// directories.
+	baseConfigDirs, _ := gap.NewScope(gap.User, version.Name).ConfigDirs()
 
 	supportedFmts := []string{"json", "yml", "yaml", "toml"}
 
@@ -80,58 +78,76 @@ func configDirListGet() ([]string, []string) {
 	configFiles = append(configFiles, homeDirConfigFiles...)
 	configFiles = append(configFiles, normConfigFiles...)
 
-	return configFiles, deferredLogs
+	return configFiles
 }
 
-func Entrypoint(stdOut io.Writer, stdErr io.Writer) int {
-	appCtx, appCancel := context.WithCancel(context.Background())
-	defer appCancel()
+// Exit codes.
+const (
+	exitOK    = 0
+	exitError = 1
+)
 
-	var configDirs []string
-	deferredLogs := []string{}
-
+// Entrypoint runs the command line args until the command finishes or ctx is
+// done, and returns the exit code: 0 on success, 1 on an error, and kong's
+// code on a usage error (80) or --help (0).
+func Entrypoint(ctx context.Context, args []string, stdOut io.Writer, stdErr io.Writer) int {
+	configDirs := configDirListGet()
 	configfileEnvVar := fmt.Sprintf("%s_%s", strings.ToUpper(version.Name), "CONFIGFILE")
 	if os.Getenv(configfileEnvVar) != "" {
 		configDirs = []string{os.Getenv(configfileEnvVar)}
-	} else {
-		configDirs, deferredLogs = configDirListGet()
 	}
 
-	// Command line parsing can now happen
-	ctx := kong.Parse(&CLI,
+	var cli cliConfig
+	exitCode := -1
+	parser, err := kong.New(&cli,
+		kong.Name(version.Name),
 		kong.Description(version.Description),
-		kong.Configuration(kongutil.Hybrid, configDirs...))
-
-	// Initialize logging as soon as possible
-	logConfig := zap.NewProductionConfig()
-	if err := logConfig.Level.UnmarshalText([]byte(CLI.Logging.Level)); err != nil {
-		deferredLogs = append(deferredLogs, err.Error())
-	}
-	logConfig.Encoding = CLI.Logging.Format
-
-	logger, err := logConfig.Build()
+		kong.Configuration(kongutil.Hybrid, configDirs...),
+		kong.Writers(stdOut, stdErr),
+		kong.Exit(func(code int) {
+			if exitCode < 0 {
+				exitCode = code
+			}
+		}))
 	if err != nil {
-		// Error unhandled since this is a very early failure
-		_, _ = io.WriteString(stdErr, "Failure while building logger")
-		return 1
+		// Only a configuration file can make this fail.
+		_, _ = fmt.Fprintf(stdErr, "%s: error loading configuration: %v\n", version.Name, err)
+		return exitError
 	}
+	kongCtx, err := parser.Parse(args)
+	parser.FatalIfErrorf(err)
+	if exitCode >= 0 {
+		// --help or a usage error.
+		return exitCode
+	}
+
+	// Initialize logging as soon as possible, to stdErr.
+	level, err := zapcore.ParseLevel(cli.Logging.Level)
+	if err != nil {
+		_, _ = fmt.Fprintf(stdErr, "%s: --logging.level: %v\n", version.Name, err)
+		return exitError
+	}
+	encoderConfig := zap.NewProductionEncoderConfig()
+	encoder := zapcore.NewJSONEncoder(encoderConfig)
+	if cli.Logging.Format == "console" { // Kong has checked it's console or json.
+		encoder = zapcore.NewConsoleEncoder(encoderConfig)
+	}
+	logger := zap.New(zapcore.NewCore(encoder, zapcore.Lock(zapcore.AddSync(stdErr)), level),
+		zap.AddCaller(), zap.AddStacktrace(zapcore.ErrorLevel))
 
 	// Install as the global logger
 	zap.ReplaceGlobals(logger)
 
-	// Emit deferred logs
 	logger.Info("Using config paths", zap.Strings("configDirs", configDirs))
-	for _, line := range deferredLogs {
-		logger.Error(line)
-	}
 
-	logger.Info("Configuring asset handling", zap.Bool("use-filesystem", CLI.Assets.UseFilesystem))
-	assets.UseFilesystem(CLI.Assets.UseFilesystem)
+	logger.Info("Configuring asset handling", zap.Bool("use-filesystem", cli.Assets.UseFilesystem))
+	assets.UseFilesystem(cli.Assets.UseFilesystem)
 
-	if err := dispatchCommands(ctx, appCtx, stdOut); err != nil {
+	if err := dispatchCommands(ctx, kongCtx.Command(), &cli, stdOut); err != nil {
 		logger.Error("Error from command", zap.Error(err))
+		return exitError
 	}
 
 	logger.Info("Exiting normally")
-	return 0
+	return exitOK
 }

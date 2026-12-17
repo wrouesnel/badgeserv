@@ -20,7 +20,7 @@ func NewRenderer(templateSet *pongo2.TemplateSet) Renderer {
 
 // Render impements echo.Renderer. Pongo2 context data is placed under the prefix "t"
 // for access within templates.
-func (r Renderer) Render(writer io.Writer, templateName string, templateData interface{}, context echo.Context) error {
+func (r Renderer) Render(writer io.Writer, templateName string, templateData interface{}, _ echo.Context) error {
 	template, err := r.templateSet.FromCache(templateName)
 	if err != nil {
 		return errors.Wrapf(err, "Render: loading template failed %s", templateName)
@@ -29,5 +29,5 @@ func (r Renderer) Render(writer io.Writer, templateName string, templateData int
 	templateContext := map[string]interface{}{}
 	templateContext["t"] = templateData
 
-	return errors.Wrapf(template.ExecuteWriter(templateContext, context.Response().Writer), "Render: template execution failed %s", templateName)
+	return errors.Wrapf(template.ExecuteWriter(templateContext, writer), "Render: template execution failed %s", templateName)
 }

@@ -26,18 +26,24 @@ func newTestBadgeConfig() *badges.BadgeConfig {
 	}
 }
 
-// newTestServer serves the API with the given predefined badges.
-func newTestServer(t *testing.T, predefined *badgeconfig.Config, allowProxy bool) *httptest.Server {
+func newTestServerBadgeService() badges.BadgeService {
+	return badges.NewBadgeService(newTestBadgeConfig())
+}
+
+// newTestServer serves the API configured by cfg, with a badge service, HTTP
+// client and empty predefined badges unless cfg has them.
+func newTestServer(t *testing.T, cfg api.Config) *httptest.Server {
 	t.Helper()
-	if predefined == nil {
-		predefined = &badgeconfig.Config{PredefinedBadges: map[string]badgeconfig.BadgeDefinition{}}
+	if cfg.PredefinedBadges == nil {
+		cfg.PredefinedBadges = &badgeconfig.Config{PredefinedBadges: map[string]badgeconfig.BadgeDefinition{}}
 	}
-	apiInstance, _ := api.NewAPI(&api.Config{
-		BadgeService:      badges.NewBadgeService(newTestBadgeConfig()),
-		HTTPClient:        resty.New(),
-		PredefinedBadges:  predefined,
-		AllowRequestProxy: allowProxy,
-	})
+	if cfg.BadgeService == nil {
+		cfg.BadgeService = badges.NewBadgeService(newTestBadgeConfig())
+	}
+	if cfg.HTTPClient == nil {
+		cfg.HTTPClient = resty.New()
+	}
+	apiInstance, _ := api.NewAPI(&cfg)
 	e := echo.New()
 	api.RegisterHandlersWithBaseURL(e, apiInstance, "/api/v1")
 	srv := httptest.NewServer(e)
@@ -90,7 +96,7 @@ func get(t *testing.T, rawURL string) (int, string, string) {
 }
 
 func TestStaticBadge(t *testing.T) {
-	srv := newTestServer(t, nil, true)
+	srv := newTestServer(t, api.Config{AllowRequestProxy: true, AllowPrivateTargets: true})
 	qry := url.Values{"label": {"build"}, "message": {"{{ 2 + 3 }} ok"}, "color": {"green"}}
 	status, contentType, body := get(t, srv.URL+"/api/v1/badge/static?"+qry.Encode())
 	if status != http.StatusOK || contentType != "image/svg+xml" {
@@ -104,7 +110,7 @@ func TestStaticBadge(t *testing.T) {
 }
 
 func TestStaticBadgeInvalidTemplate(t *testing.T) {
-	srv := newTestServer(t, nil, true)
+	srv := newTestServer(t, api.Config{AllowRequestProxy: true, AllowPrivateTargets: true})
 	status, _, body := get(t, srv.URL+"/api/v1/badge/static?"+url.Values{"message": {"{{ unclosed"}}.Encode())
 	if status != http.StatusBadRequest || !strings.Contains(body, "Line 1 Col 4") {
 		t.Fatalf("got status %d, want 400 with the error's position in the user's template: %s", status, body)
@@ -113,7 +119,7 @@ func TestStaticBadgeInvalidTemplate(t *testing.T) {
 
 func TestDynamicBadge(t *testing.T) {
 	target := newJSONTarget(t, `{"build":{"status":"passing"},"failed":0}`)
-	srv := newTestServer(t, nil, true)
+	srv := newTestServer(t, api.Config{AllowRequestProxy: true, AllowPrivateTargets: true})
 	qry := url.Values{
 		"target":  {target.URL},
 		"label":   {"ci"},
@@ -134,7 +140,7 @@ func TestDynamicBadge(t *testing.T) {
 func TestDynamicBadgeProxy(t *testing.T) {
 	target := newJSONTarget(t, `{"v":"proxied"}`)
 	proxy, count := newCountingProxy(t)
-	srv := newTestServer(t, nil, true)
+	srv := newTestServer(t, api.Config{AllowRequestProxy: true, AllowPrivateTargets: true})
 
 	qry := url.Values{"target": {target.URL}, "message": {"{{ r.v }}"}, "proxy": {proxy.URL}}
 	status, _, body := get(t, srv.URL+"/api/v1/badge/dynamic?"+qry.Encode())
@@ -165,7 +171,7 @@ func TestDynamicBadgeProxyRejected(t *testing.T) {
 		"disallowed": {false, "http://proxy.example:3128"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv := newTestServer(t, nil, tc.allow)
+			srv := newTestServer(t, api.Config{AllowRequestProxy: tc.allow, AllowPrivateTargets: true})
 			qry := url.Values{"target": {target.URL}, "proxy": {tc.proxy}}
 			if status, _, body := get(t, srv.URL+"/api/v1/badge/dynamic?"+qry.Encode()); status != http.StatusBadRequest {
 				t.Fatalf("got %d, want 400: %s", status, body)
@@ -194,8 +200,9 @@ func TestPredefinedBadges(t *testing.T) {
 			Proxy:     proxy.URL,
 		},
 	}}
-	// Request-specified proxies are disabled: the configured one is still used.
-	srv := newTestServer(t, predefined, false)
+	// Request-specified proxies and private targets are disabled: the
+	// configured proxy and target are still used.
+	srv := newTestServer(t, api.Config{PredefinedBadges: predefined})
 
 	status, _, body := get(t, srv.URL+"/api/v1/badge/predefined")
 	if status != http.StatusOK {
@@ -228,7 +235,7 @@ func TestPredefinedBadges(t *testing.T) {
 }
 
 func TestBadgeDefaultColor(t *testing.T) {
-	srv := newTestServer(t, nil, true)
+	srv := newTestServer(t, api.Config{AllowRequestProxy: true, AllowPrivateTargets: true})
 	status, _, body := get(t, srv.URL+"/api/v1/badge/static?message=x")
 	if status != http.StatusOK || !strings.Contains(body, "#4c1") {
 		t.Fatalf("got %d, want the default color #4c1: %s", status, body)
@@ -237,7 +244,7 @@ func TestBadgeDefaultColor(t *testing.T) {
 
 func TestDynamicBadgeEscapesOnce(t *testing.T) {
 	target := newJSONTarget(t, `{"v":"R&D <team>"}`)
-	srv := newTestServer(t, nil, true)
+	srv := newTestServer(t, api.Config{AllowRequestProxy: true, AllowPrivateTargets: true})
 	qry := url.Values{"target": {target.URL}, "message": {"{{ r.v }}"}}
 	status, _, body := get(t, srv.URL+"/api/v1/badge/dynamic?"+qry.Encode())
 	if status != http.StatusOK || !strings.Contains(body, "R&amp;D &lt;team&gt;") {
@@ -255,7 +262,7 @@ func TestPredefinedTargetNotEscaped(t *testing.T) {
 	predefined := &badgeconfig.Config{PredefinedBadges: map[string]badgeconfig.BadgeDefinition{
 		"q": {Target: target.URL + "/?a={{ a }}&b=1", Parameters: map[string]string{"a": "A"}},
 	}}
-	srv := newTestServer(t, predefined, true)
+	srv := newTestServer(t, api.Config{PredefinedBadges: predefined})
 	// An apostrophe is HTML-escaped (&#39;) by pongo2's autoescaping.
 	if status, _, body := get(t, srv.URL+"/api/v1/badge/predefined/q?"+url.Values{"a": {"it's"}}.Encode()); status != http.StatusOK {
 		t.Fatalf("got %d: %s", status, body)

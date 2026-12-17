@@ -1,6 +1,7 @@
 package badgeconfig
 
 import (
+	stderrors "errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,7 +14,8 @@ import (
 )
 
 var (
-	ErrConfigLoading = errors.New("error while loading configuration")
+	ErrConfigLoading  = errors.New("error while loading configuration")
+	ErrDuplicateBadge = errors.New("predefined badge is defined in more than one file")
 )
 
 type BadgeDesc struct {
@@ -42,100 +44,71 @@ type Config struct {
 	PredefinedBadges map[string]BadgeDefinition `mapstructure:"predefined_badges"`
 }
 
-// Decoder returns the decoder for config maps.
+// Load loads a configuration file from the supplied bytes. Unknown keys are
+// an error.
 //
 //nolint:exhaustruct
-func Decoder(target interface{}, allowUnused bool) (*mapstructure.Decoder, error) {
-	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		ErrorUnused: !allowUnused,
-		DecodeHook:  mapstructure.ComposeDecodeHookFunc(mapstructure.TextUnmarshallerHookFunc()),
-		Result:      target,
-	})
-	if err != nil {
-		return nil, errors.Wrap(err, "Load: BUG - decoder configuration rejected")
-	}
-	return decoder, nil
-}
-
-// loadConfigMap unmarshals config bytes into the map for mapstructure.
-func loadConfigMap(configBytes []byte) (map[string]interface{}, error) {
-	// Load the default config to setup the defaults
-	configMap := make(map[string]interface{})
-	err := yaml.Unmarshal(configBytes, configMap)
-	if err != nil {
-		return configMap, errors.Wrapf(err, "loadConfigMap: yaml unmarshalling failed")
-	}
-
-	return configMap, nil
-}
-
-// Load loads a configuration file from the supplied bytes.
 func Load(configData []byte) (*Config, error) {
-	//defaultMap := loadDefaultConfigMap()
-	configMap, err := loadConfigMap(configData)
-	if err != nil {
-		return nil, errors.Wrap(err, "Load: failed")
+	configMap := make(map[string]interface{})
+	if err := yaml.Unmarshal(configData, configMap); err != nil {
+		return nil, errors.Wrap(err, "Load: yaml unmarshalling failed")
 	}
 
-	// Merge default configuration into the configMap
-	//configMapMerge(defaultMap, configMap)
-
-	// Do an initial decode to detect any unused key errors
 	cfg := new(Config)
-	decoder, err := Decoder(cfg, false)
-	if err != nil {
-		return nil, errors.Wrapf(err, "Load: config map decoder failed to initialize")
-	}
-
+	// The configuration is fixed, so NewDecoder can't fail.
+	decoder := lo.Must(mapstructure.NewDecoder(&mapstructure.DecoderConfig{
+		ErrorUnused: true,
+		Result:      cfg,
+	}))
 	if err := decoder.Decode(configMap); err != nil {
 		return nil, errors.Wrap(err, "Load: config map decoding failed")
-	}
-
-	// Do the decode after inheritance and allow unused key errors.
-	cfg = new(Config)
-	decoder, err = Decoder(cfg, true)
-	if err != nil {
-		return nil, errors.Wrapf(err, "Load: second-pass config map decoder failed to initialize")
-	}
-
-	if err := decoder.Decode(configMap); err != nil {
-		return nil, errors.Wrap(err, "Load: second-pass config map decoding failed")
 	}
 	return cfg, nil
 }
 
-// LoadDir loads a directory of predefined badge configuration files.
+// LoadDir loads the predefined badge configuration files (*.yml, *.yaml) in a
+// directory. Any file which can't be loaded, or a badge name in more than one
+// file, makes it fail.
 func LoadDir(dirPath string) (*Config, error) {
-	// Note: ick.
 	logger := zap.L()
 
-	matches := lo.FlatMap([]string{"yml", "yaml"}, func(ext string, _ int) []string {
-		extMatches, _ := filepath.Glob(filepath.Join(dirPath, fmt.Sprintf("*.%s", ext)))
-		return extMatches
-	})
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return nil, errors.Wrap(err, "LoadDir")
+	}
 
 	finalConfig := Config{PredefinedBadges: map[string]BadgeDefinition{}}
 
-	errors := []error{}
-	for _, configPath := range matches {
+	loadErrors := []error{}
+	for _, entry := range entries {
+		switch filepath.Ext(entry.Name()) {
+		case ".yml", ".yaml":
+		default:
+			continue
+		}
+		configPath := filepath.Join(dirPath, entry.Name())
 		logger.Debug("Loading predefined badges from config file", zap.String("config_path", configPath))
 		configBytes, err := os.ReadFile(configPath)
 		if err != nil {
-			logger.Warn("Could not read config file", zap.String("config_path", configPath), zap.Error(err))
-			errors = append(errors, err)
+			loadErrors = append(loadErrors, err)
 			continue
 		}
 		config, err := Load(configBytes)
 		if err != nil {
-			logger.Warn("Config parsing error", zap.String("config_path", configPath), zap.Error(err))
-			errors = append(errors, err)
+			loadErrors = append(loadErrors, fmt.Errorf("%s: %w", configPath, err))
 			continue
 		}
-		finalConfig.PredefinedBadges = lo.Assign(finalConfig.PredefinedBadges, config.PredefinedBadges)
+		for name, badge := range config.PredefinedBadges {
+			if _, found := finalConfig.PredefinedBadges[name]; found {
+				loadErrors = append(loadErrors, fmt.Errorf("%s: %w: %s", configPath, ErrDuplicateBadge, name))
+				continue
+			}
+			finalConfig.PredefinedBadges[name] = badge
+		}
 	}
 
-	if len(errors) > 0 {
-		return &finalConfig, ErrConfigLoading
+	if len(loadErrors) > 0 {
+		return nil, fmt.Errorf("%w: %w", ErrConfigLoading, stderrors.Join(loadErrors...))
 	}
 
 	return &finalConfig, nil

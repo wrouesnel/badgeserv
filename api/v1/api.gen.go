@@ -4,17 +4,10 @@
 package api
 
 import (
-	"bytes"
-	"compress/flate"
-	"encoding/base64"
 	"fmt"
 	"net/http"
-	"net/url"
-	"path"
-	"strings"
 	"time"
 
-	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/labstack/echo/v4"
 	"github.com/oapi-codegen/runtime"
 )
@@ -81,11 +74,13 @@ type PredefinedBadgeExample struct {
 
 // GetBadgeDynamicParams defines parameters for GetBadgeDynamic.
 type GetBadgeDynamicParams struct {
-	// Target URL of the server to fetch dynamic data from.
+	// Target http or https URL to fetch the badge's data from: a JSON response of at most 1 MiB. Unless the server
+	// allows private targets, it must resolve to public addresses, through any redirects.
 	Target string `form:"target" json:"target"`
 
-	// Proxy Proxy server URL to make the request to the target through (http, https or socks5 scheme). If not
-	// specified, the server's default proxy configuration (from HTTP_PROXY, HTTPS_PROXY and NO_PROXY) is used.
+	// Proxy Proxy server URL to make the request to the target through (http, https, socks5 or socks5h scheme), if
+	// the server allows request proxies. If not specified, the server's default proxy configuration (from
+	// HTTP_PROXY, HTTPS_PROXY and NO_PROXY) is used.
 	Proxy *string `form:"proxy,omitempty" json:"proxy,omitempty"`
 
 	// Label Pongo2 format string to display for the badge label
@@ -96,12 +91,6 @@ type GetBadgeDynamicParams struct {
 
 	// Color Pongo2 format string to select a badge color by
 	Color *string `form:"color,omitempty" json:"color,omitempty"`
-}
-
-// GetBadgePredefinedPredefinedNameParams defines parameters for GetBadgePredefinedPredefinedName.
-type GetBadgePredefinedPredefinedNameParams struct {
-	// Params Predefined badges may define custom parameters to control templating.
-	Params *map[string]interface{} `form:"params,omitempty" json:"params,omitempty"`
 }
 
 // GetBadgeStaticParams defines parameters for GetBadgeStatic.
@@ -126,7 +115,7 @@ type ServerInterface interface {
 	GetBadgePredefined(ctx echo.Context) error
 
 	// (GET /badge/predefined/{predefined_name})
-	GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedName string, params GetBadgePredefinedPredefinedNameParams) error
+	GetBadgePredefinedPredefinedName(ctx echo.Context, predefinedName string) error
 
 	// (GET /badge/static)
 	GetBadgeStatic(ctx echo.Context, params GetBadgeStaticParams) error
@@ -209,17 +198,8 @@ func (w *ServerInterfaceWrapper) GetBadgePredefinedPredefinedName(ctx echo.Conte
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter predefined_name: %s", err))
 	}
 
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetBadgePredefinedPredefinedNameParams
-	// ------------- Optional query parameter "params" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "params", ctx.QueryParams(), &params.Params, runtime.BindQueryParameterOptions{Type: "object", Format: ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter params: %s", err))
-	}
-
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.GetBadgePredefinedPredefinedName(ctx, predefinedName, params)
+	err = w.Handler.GetBadgePredefinedPredefinedName(ctx, predefinedName)
 	return err
 }
 
@@ -327,125 +307,4 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/badge/predefined", wrapper.GetBadgePredefined, options.OperationMiddlewares["GetBadgePredefined"]...)
 	router.GET(options.BaseURL+"/badge/predefined/:predefined_name", wrapper.GetBadgePredefinedPredefinedName, options.OperationMiddlewares["GetBadgePredefinedPredefinedName"]...)
 
-}
-
-// Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
-// Stored as a slice of fixed-width chunks rather than one concatenated
-// const string: with thousands of chunks the chained `+` fold is several
-// times slower for the Go compiler than parsing a slice literal.
-var swaggerSpec = []string{
-	"7Fhtb9s2EP4rN27AWky1024DCn/rlmILtiVBmgErGqOgxZPEhiJV8uTGCPzfB5JSLFmynSzrgAH9kkgi",
-	"ea/PPXfmLUtNWRmNmhyb3TKXFljy8PizkqjptbXG+leBLrWyImk0mzH0n8EsPmBKkBkLadgN4btjCaus",
-	"qdCSRDc4fMtoVSGbMUdW6pytkyhuZGWdMIsfa2lRsNm7npj20DxpD0VrvLhzbnmJhPYYXTo0/m4Z+gL3",
-	"2tx7ZcebNzAZUIFQtVJZMnRQ8xKHUk55ifc4vhWFICvpiRoNgtT5BbrKaDei+tX5CfAll4ovpJK0Atts",
-	"BdSiMlLTICBxh0DxnpN/z4wt/RMTnPAZyWDVwHNHnOpwHnVdevvNNZuPbFyideP4WI95Z1FgJjWKn7jI",
-	"cTzRx36HbJPEobo7BAt/6lE5/1RwCpkLokAYdGP+4w0vKxXFS8IyPHxjMWMz9vV0U33TpvSmW569jufZ",
-	"JgjcWr66H6haLwdW3aHtAXb1impgzmGQ9rR2AjM/nN42CEMYa2jkgNRLk/LPlGwfzEbRWDhrq4YiguXw",
-	"58XvWwISsKg4ySUCmbDgi9EaQwdLvx9Or3UYPH9G6syMIMM8O/Ul7qs8gjZHjZaTseDQLmWKEzgRyFWg",
-	"dKOfVRZL6dBBYRxJnX915fUqmWJDKhGC7I+Ty4AIST5JLAj3ElmnrNnzydHkyG8zFWpeSTZj34dPHhhU",
-	"hJxMw9GpWGleylDROdLQk1+i3Qgcmq2NQwvuUIDRIayuriolUWy41U3g1dYJ6WBRS0WQWVOC4MQhQ0oL",
-	"FOHLleZA3OZI4ExtUwSuBVRG5+YFRAYkFGBRC/Qpg5g5NwmR8nALkDwRwWqKZNV41y/Dd9tOdpDjY4nW",
-	"wyXYdudCNNeacsJ80tmMfazRrljLDSyazrooIltj0jT6UbIdtEtrblatCd4oMlDyawyWebnoqEVyEyoq",
-	"rKnzAp4URFUC/q8DjzKTXrsfISjHpxM4yUAbutKuwlRmEkXScfdbBwIzXiuCKpiQGp3JvI4RhSchYb9e",
-	"Xp6/P784++ttEp7fxJeQpdOz+PLUJ7l2KGJSxuIUFLCHhaWLgSbtPgxCukrxlV/otAfFF6h2KG/XPpvy",
-	"Ep3jOe5Qv1n9FwxwqDAl4I3m1ChjYbHaoTos71U8T1g7mQSCeHF05P+lRhPqwAyy5DlO3TL/7qZUmxl2",
-	"TNg62fLiAqm22m1C5enph4EK7nkk9pbpB2d0X8u+ptkdokf0x2Vo1xNGPPdUwBpiRjb3XxtW3HS0ncR4",
-	"3OTfO6SkI08g243QheKgAqWFamwU9uS1acCbPQ64RUDnUJPkSq36VOrgk6QCMnmDAgjLSnFqlQVacBO4",
-	"LKRrqjGrQ5u50lKnqhaBOzG1SM7jiKcpOte2pb10ujGVHQTL/kz+k/lsxzS0A2r7E/M/Qd/0dvP83lfy",
-	"+j6Netvbg736XinfPJ3GiXNvS730P7S27fAeeMjZmCEOgaQ8Nu+6qp9Pus2i5/1ju+t2dZZ8BfETpLUj",
-	"U3YrkIxvg2SNaktM6nwSxulKGYGtBaNNzotxPbrlQoTfR1ydd2bjKGIwlDtahfHOkz77wsyd2nDE6X7j",
-	"atz5+Ap4EzUewPuXGeXLjPJfVULzq26y4qXaWQm27YLSQXMAmuE/2j4G+LO48a0X/KAO35rygGif/dbz",
-	"sUBVNf5V/sQuv5o5pX+llhaYXnfv0wae+Tu6xw4te2eV7h3gYW+bu7p52Bl/hEVWCfcbzP+Mm02nyqRc",
-	"+QuB2cujl0dTXsnp8jlbz9d/DwA=",
-}
-
-// decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
-// after base64-decoding and flate-decompressing the embedded blob.
-func decodeSpec() ([]byte, error) {
-	encoded := strings.Join(swaggerSpec, "")
-	compressed, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, fmt.Errorf("error base64 decoding spec: %w", err)
-	}
-	zr := flate.NewReader(bytes.NewReader(compressed))
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(zr); err != nil {
-		return nil, fmt.Errorf("read flate: %w", err)
-	}
-	if err := zr.Close(); err != nil {
-		return nil, fmt.Errorf("close flate reader: %w", err)
-	}
-
-	return buf.Bytes(), nil
-}
-
-var rawSpec = decodeSpecCached()
-
-// a naive cache of the decoded OpenAPI spec
-func decodeSpecCached() func() ([]byte, error) {
-	data, err := decodeSpec()
-	return func() ([]byte, error) {
-		return data, err
-	}
-}
-
-// Constructs a synthetic filesystem for resolving external references when loading openapi specifications.
-func PathToRawSpec(pathToFile string) map[string]func() ([]byte, error) {
-	res := make(map[string]func() ([]byte, error))
-	if len(pathToFile) > 0 {
-		res[pathToFile] = rawSpec
-	}
-
-	return res
-}
-
-// GetSpec returns the OpenAPI specification corresponding to the generated
-// code in this file. External references in the spec are resolved through
-// PathToRawSpec; externally-referenced files must be embedded in their
-// corresponding Go packages (via the import-mapping feature). URL-based
-// external refs are not supported.
-func GetSpec() (swagger *openapi3.T, err error) {
-	resolvePath := PathToRawSpec("")
-
-	loader := openapi3.NewLoader()
-	loader.IsExternalRefsAllowed = true
-	loader.ReadFromURIFunc = func(loader *openapi3.Loader, url *url.URL) ([]byte, error) {
-		pathToFile := url.String()
-		pathToFile = path.Clean(pathToFile)
-		getSpec, ok := resolvePath[pathToFile]
-		if !ok {
-			err1 := fmt.Errorf("path not found: %s", pathToFile)
-			return nil, err1
-		}
-		return getSpec()
-	}
-	var specData []byte
-	specData, err = rawSpec()
-	if err != nil {
-		return
-	}
-	swagger, err = loader.LoadFromData(specData)
-	if err != nil {
-		return
-	}
-	return
-}
-
-// GetSpecJSON returns the raw JSON bytes of the embedded OpenAPI
-// specification: decompressed but not unmarshaled. External references
-// are not resolved here; the bytes are the spec exactly as embedded by
-// codegen. The result is cached at package init time, so repeated calls
-// are cheap.
-func GetSpecJSON() ([]byte, error) {
-	return rawSpec()
-}
-
-// GetSwagger returns the OpenAPI specification corresponding to the
-// generated code in this file.
-//
-// Deprecated: GetSwagger predates kin-openapi renaming openapi3.Swagger
-// to openapi3.T. Use [GetSpec] instead. This wrapper is retained for
-// backwards compatibility.
-func GetSwagger() (*openapi3.T, error) {
-	return GetSpec()
 }

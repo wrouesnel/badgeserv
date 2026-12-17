@@ -77,8 +77,8 @@ func (bs *badgeService) Colors() []ColorMapping {
 //
 //nolint:mnd
 func (bs *badgeService) CreateBadge(desc BadgeDesc) (string, error) {
-	titleW, _ := bs.fontCalc.TextWidth(bs.config.FontSize, desc.Title)
-	textW, _ := bs.fontCalc.TextWidth(bs.config.FontSize, desc.Text)
+	titleW := bs.fontCalc.TextWidth(bs.config.FontSize, desc.Title)
+	textW := bs.fontCalc.TextWidth(bs.config.FontSize, desc.Text)
 
 	width := titleW + textW + 4*bs.config.XSpacing
 

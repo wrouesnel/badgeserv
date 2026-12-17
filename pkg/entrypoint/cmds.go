@@ -6,47 +6,37 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/alecthomas/kong"
 	"github.com/pkg/errors"
 	"github.com/wrouesnel/badgeserv/assets"
 	"github.com/wrouesnel/badgeserv/pkg/server"
-	"go.uber.org/zap"
 )
 
-var (
-	ErrCommandNotImplemented = errors.New("Command not implemented")
-)
-
-//nolint:revive
-func dispatchCommands(ctx *kong.Context, _ context.Context, stdOut io.Writer) error {
+// dispatchCommands runs command, the command line parsed into cli.
+func dispatchCommands(ctx context.Context, command string, cli *cliConfig, stdOut io.Writer) error {
 	var err error
-	logger := zap.L().With(zap.String("command", ctx.Command()))
 
-	switch ctx.Command() {
+	switch command {
 	case "api":
-		err = server.API(CLI.API, CLI.Badges, CLI.Assets, CLI.BadgeConfigDir)
+		err = server.API(ctx, cli.API, cli.Badges, cli.Assets, cli.BadgeConfigDir)
 
 	case "debug assets list":
-		err = fs.WalkDir(assets.Assets(), ".", func(path string, d fs.DirEntry, err error) error {
-			_, _ = fmt.Fprintf(stdOut, "%s\n", path)
-			return nil
+		err = fs.WalkDir(assets.Assets(), ".", func(path string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(stdOut, "%s\n", path)
+			return err
 		})
 
-	case "debug assets cat":
+	case "debug assets cat <filename>":
 		var content []byte
-		if content, err = assets.ReadFile(CLI.Debug.Assets.Cat.Filename); err == nil {
-			_, _ = stdOut.Write(content)
-		} else {
-			logger.Error("Error reading embedded file", zap.Error(err))
+		if content, err = assets.ReadFile(cli.Debug.Assets.Cat.Filename); err == nil {
+			_, err = stdOut.Write(content)
 		}
-
-	default:
-		err = ErrCommandNotImplemented
-		logger.Error("Command not implemented")
 	}
 
 	if err != nil {
-		return errors.Wrap(err, ctx.Command())
+		return errors.Wrap(err, command)
 	}
 	return nil
 }
