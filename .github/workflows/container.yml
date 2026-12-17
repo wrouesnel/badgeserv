@@ -12,44 +12,81 @@ on:
     tags:
       - v*
 
+# Jobs get only what they ask for. The integration job below inherits this
+# token, as a called workflow does.
+permissions:
+  contents: read
+
+# One build at a time per branch or tag, in order, so an older build can't
+# push :latest over a newer one.
+concurrency:
+  group: container-${{ github.event.workflow_run.head_branch || github.ref }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  # A tag's push hasn't run Build and Test: run it here before building.
+  integration:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/integration.yml
+
   container-build:
+    needs:
+      - integration
     # workflow_run fires on any completion: only build images from passing
     # builds of pushes to this repository. The branches filter above matches a
     # pull request's head branch name, so without the event and repository
     # checks a fork's pull request from a branch named main would have its code
     # built here, with packages: write, and pushed as :latest.
+    #
+    # A tag's push builds once its integration job passes. !cancelled() lets
+    # the job run when integration was skipped, as it is for workflow_run.
     if: >-
-      github.event_name == 'push' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+      !cancelled() &&
+      ((github.event_name == 'push' && needs.integration.result == 'success') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Build the commit that was tested, not the branch head. Full history
           # and tags let `git describe` stamp the version.
           ref: ${{ github.event.workflow_run.head_sha || github.ref }}
           fetch-depth: 0
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
+      # github.sha is the branch head for workflow_run, not the commit
+      # checked out above: tag and label the image with the checkout's.
+      - name: Commit
+        id: commit
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
 
+      # No QEMU: the Dockerfile cross-compiles on the build platform, and its
+      # final stage runs nothing. Add docker/setup-qemu-action if a stage for
+      # the target platform gets a RUN.
+      #
+      # Images come from mirror.gcr.io, Google's cache of Docker Hub, here and
+      # in the Dockerfile: Docker Hub rate-limits anonymous pulls by IP, and
+      # GitHub's hosted runners share theirs (429 Too Many Requests).
       - name: Set up Docker Buildx
         id: buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Log in to the Container registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -57,9 +94,14 @@ jobs:
 
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # Only the default branch's builds move :latest (the raw tag below).
+          # By default a semver tag's push does too, and an older backport
+          # tag would roll it back.
+          flavor: |
+            latest=false
           tags: |
             # set latest tag for default branch
             type=raw,value=latest,enable={{is_default_branch}}
@@ -69,11 +111,13 @@ jobs:
             type=semver,pattern={{major}}
             type=ref,event=branch
             type=ref,event=pr
-            type=sha
-            type=sha,format=long
+            type=raw,value=sha-${{ steps.commit.outputs.short }}
+            type=raw,value=sha-${{ steps.commit.outputs.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
 
       - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64

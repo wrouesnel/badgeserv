@@ -21,7 +21,7 @@ require (
 	github.com/prometheus/client_golang v1.25.0
 	github.com/samber/lo v1.53.0
 	github.com/tdewolff/minify/v2 v2.25.0
-	github.com/wrouesnel/golang-template v0.1.0
+	github.com/wrouesnel/golang-template v0.1.1
 	go.uber.org/zap v1.28.0
 	go.withmatt.com/httpheaders v1.0.0
 	go.yaml.in/yaml/v3 v3.0.5
